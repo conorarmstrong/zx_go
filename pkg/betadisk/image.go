@@ -52,8 +52,9 @@ const diskTypeOffset = 0x8E3
 // LoadImage wraps a raw .TRD dump, inferring 80/40-track and single/double-sided
 // geometry from its length. The 327680-byte size is ambiguous (40-track DS and
 // 80-track SS are the same length); the disk-type byte at 0x8E3 disambiguates,
-// defaulting to the more common 40-track DS when blank. Sizes that don't match
-// a standard TR-DOS disk are rejected.
+// defaulting to the more common 40-track DS when blank. A shorter dump is a disk
+// with its trailing zeros cut off (see loadTruncated); any other size is
+// rejected.
 func LoadImage(data []byte) (*Image, error) {
 	switch len(data) {
 	case 80 * 2 * trackBytes:
@@ -65,6 +66,32 @@ func LoadImage(data []byte) (*Image, error) {
 			return &Image{Data: data, Cylinders: 80, Sides: 1}, nil
 		}
 		return &Image{Data: data, Cylinders: 40, Sides: 2}, nil
+	}
+	return loadTruncated(data)
+}
+
+// loadTruncated handles a dump shorter than its disk. Dump tools drop the
+// trailing zero bytes, so the file ends wherever the last non-zero byte was.
+// The system sector's disk-type byte still names the geometry, and the missing
+// tail is zeros, so the disk is that geometry with the dump at the front.
+func loadTruncated(data []byte) (*Image, error) {
+	if len(data) > diskTypeOffset {
+		var cyl, sides int
+		switch data[diskTypeOffset] {
+		case 0x16:
+			cyl, sides = 80, 2
+		case 0x17:
+			cyl, sides = 40, 2
+		case 0x18:
+			cyl, sides = 80, 1
+		case 0x19:
+			cyl, sides = 40, 1
+		}
+		if cyl != 0 && len(data) < cyl*sides*trackBytes {
+			img := NewImage(cyl, sides)
+			copy(img.Data, data)
+			return img, nil
+		}
 	}
 	return nil, fmt.Errorf("not a TR-DOS .TRD image: %d bytes is not a standard disk size", len(data))
 }

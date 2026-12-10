@@ -38,9 +38,9 @@ checked, and where it falls short. Every figure below is in the repository.
 | **Z80 correctness** | Passes Frank Cringle's `zexdoc` **and** `zexall` exercisers — the documented *and* undocumented flag behaviour. The binaries are vendored; `go test ./pkg/z80` runs them. |
 | **Next hardware vs. the real FPGA** | A feature-by-feature [conformance matrix](VHDL_CONFORMANCE.md) against the `zxnext.vhd` core, with 32 entries recording what is validated, what is approximated, and why. |
 | **Rendering regressions** | 9 vendored programs, booted headless across 15 machine configurations and asserted **pixel-identical** to committed golden frames ([provenance and per-program results](pkg/testharness/testdata/corpus/CORPUS.md)). |
-| **Real software** | A [158-title compatibility manifest](docs/compatibility.md) covering tapes, snapshots, +3 disks and Next `.nex`, with the method and its limits stated per entry. |
+| **Real software** | A [266-title compatibility manifest](docs/compatibility.md) covering tapes, snapshots, +3 disks and Next `.nex`, with the method and its limits stated per entry. |
 | **Spectrum Next games** | All 12 `.nex` games on a real NextZXOS SD card launch and render through the genuine NEXLOAD loader (`TestNexloadSDGames`, which fails a title that renders nothing rather than only logging it). |
-| **Breadth** | 3,350 test functions across 536 test files. |
+| **Breadth** | 4,068 test functions across 673 test files. |
 
 **Where it falls short**, from that same manifest: 11 titles are known-broken,
 6 remain untested, and most entries are *Boots* — meaning the title's own code
@@ -75,7 +75,9 @@ go build -o bin/zx_go ./cmd/zx_go
 Then:
 
 - **Snapshot:** `File → Open File…` and pick a `.sna` / `.z80` / `.szx` — it just runs.
-- **Tape:** `File → Open File…`, pick a `.tap` / `.tzx`, then type `LOAD ""` (or press `J`, `"`, `"`, Enter) in 48K BASIC.
+- **Tape:** `File → Open File…` and pick a `.tap` / `.tzx`. The machine resets and types `LOAD ""` for you (or picks the 128's Tape Loader).
+- **Zip:** downloads in a `.zip` open directly; the first loadable file inside is used.
+- **Command line:** `./bin/zx_go game.tzx` opens a file at launch.
 - **Spectrum Next:** `Machine → ZX Spectrum Next` and accept the one-time ROM download. See [The Spectrum Next](#the-spectrum-next).
 
 Prefer not to build? Grab a [pre-built binary](#installation).
@@ -135,7 +137,7 @@ Classic timing is cycle-accurate with memory **and** port contention; the +3/+2A
 | Audio capture | `.wav` | — | ✓ | Record emulator output |
 | Screenshot | `.png` | — | ✓ | Any model / Next video mode |
 
-`File → Open File…` (and dropping a file on the window) routes by extension. Verified against `loadFileByPath` in `cmd/zx_go/main.go`, it handles exactly `.tap` `.tzx` `.z80` `.sna` `.szx` `.p` `.81` `.o` `.80`. Everything else — the disk, microdrive and cartridge formats, and also `.rzx`, `.opd` and `.nex` — has its own File-menu item, because inserting or recording is a per-device choice rather than a load.
+`File → Open File…` (and dropping a file on the window, File → Recent, or naming it on the command line) routes by extension. Verified against `loadFileByPath` in `cmd/zx_go/main.go` and `openFileExts` in `cmd/zx_go/archive.go`, it handles exactly `.tap` `.tzx` `.z80` `.sna` `.szx` `.p` `.81` `.o` `.80` `.opd` `.rzx` `.nex`, plus a `.zip` holding one of them. A tape opened this way starts itself; File → Load Tape only inserts it. The other disk, microdrive and cartridge formats have their own File-menu items, because inserting is a per-device choice rather than a load. `.rzx`, `.opd` and `.nex` also keep their own items.
 
 ---
 
@@ -243,6 +245,7 @@ Everything classic just works — pick a model from **Machine**, and load softwa
 | NMI / Multiface (Next: M1 button) | F12 |
 | Next DRIVE button (divMMC NMI) | F8 |
 | Quick save / load | F2 / F4 |
+| Fast forward (hold) | F9 |
 
 Pick a joystick scheme from **Peripherals → Joystick** (Kempston, Sinclair left/right, Cursor/Protek); enable **Peripherals → Kempston Mouse** for mouse support. Keymaps are editable and persist in `config.json`. The full menu reference and key tables are in the [manual](docs/manual.md).
 
@@ -297,6 +300,8 @@ Wondering how zx_go stacks up against **CSpect**, **ZEsarUX**, and **MAME** (`tb
 | [Spectrum Next](docs/spectrum-next.md) | ROM install, SD-card setup, boot status, `.NEX`, licensing. |
 | [ZX80 / ZX81](docs/zx80-zx81.md) | The CPU-generated-display machines in detail. |
 | [SAM Coupé](docs/sam-coupe.md) | The MGT SAM Coupé: modes, sound, disk, status. |
+| [Android and iOS](docs/mobile.md) | Mobile builds: touch keyboard and joystick, prerequisites, build commands, limitations. |
+| [Browser build](docs/web.md) | The WebAssembly build: `make web`, what runs in a page, limits. |
 | [Debuggers](DEBUGGER.md) | Full visual + telnet + headless reference. |
 | [Compatibility](docs/compatibility.md) | The tested-title manifest and how class evidence works. |
 | [VHDL conformance](VHDL_CONFORMANCE.md) | Feature-by-feature matrix of the Next emulation against the FPGA core source. |
@@ -309,6 +314,7 @@ Wondering how zx_go stacks up against **CSpect**, **ZEsarUX**, and **MAME** (`tb
 
 ```
 cmd/zx_go/        GUI (Fyne) + headless CLI entry point
+cmd/zx_go_web/    Browser (WebAssembly) entry point + page
 pkg/
   z80/            Z80 + Z80N CPU core
   ula/            Display, border, audio, tape I/O, port dispatch
@@ -323,7 +329,8 @@ pkg/
                   layer2, palette, sprite, copper, dma, dac, rtc,
                   uart, nex, compositor, install
   debugger/       Visual debugger backend
-  testharness/    Headless scripted emulator (113 integration tests)
+  testharness/    Headless scripted emulator (135 integration tests)
+  web/            Browser build's machine driver (keys, snapshot and tape bytes)
   machinestate/  screendiff/   Whole-machine state capture; screen-comparison verdicts
   roms/  config/  trace/  zxlog/  version/   ROMs, settings, tracing, logging, version
 docs/             Per-subsystem documentation

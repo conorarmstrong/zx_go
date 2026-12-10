@@ -1970,6 +1970,14 @@ func WireReset(d *nextregs.Dispatcher, mem *memory.Memory, cpu *z80.CPU, divmmcS
 				"post", fmt.Sprintf("$%02X", promoted))
 			mem.SetAltROMReg(promoted)
 			disp.Store(0x8C, promoted)
+			// The internal port enables NR$82-85 go back to all-enabled
+			// unless NR$85 bit 7 (reset type) is clear (zxnext.vhd:5052-5058).
+			if disp.Raw(0x85)&0x80 != 0 {
+				disp.Store(0x82, 0xFF)
+				disp.Store(0x83, 0xFF)
+				disp.Store(0x84, 0xFF)
+				disp.Store(0x85, 0x8F)
+			}
 		}
 		if hardFire {
 			// Hard reset = power-cycle equivalent. Wipe all CPU

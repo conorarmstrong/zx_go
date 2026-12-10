@@ -1,8 +1,8 @@
 # zx_go Roadmap
 
-**Stage: released (v1.13.3)** · next: a reference emulator for the Next, where "the games run" becomes "arbitrary `.NEX` titles run" and no claim outruns what is wired
+**Stage: released (v1.14.0)** · next: a reference emulator for the Next, where "the games run" becomes "arbitrary `.NEX` titles run" and no claim outruns what is wired
 
-> **Last reviewed:** 2026-11-24 · **Last updated:** 2026-11-24 · **Change:** major (items 1, 3 and 7 done and removed, item 2 closed, item 5 widened) · **Target:** real Sinclair hardware, and the Spectrum Next FPGA core (System/Next 26.11a, core 3.03.03), as defined by `zxnext.vhd`
+> **Last reviewed:** 2026-11-24 · **Last updated:** 2026-12-10 · **Change:** major (items 1, 3 and 7 done and removed, item 2 closed, item 5 widened) · **Target:** real Sinclair hardware, and the Spectrum Next FPGA core (System/Next 26.11a, core 3.03.03), as defined by `zxnext.vhd`
 
 zx_go is a hardware-faithful emulator for the Sinclair 8-bit line, written in Go. This page is the summary; the
 detail is in the open-work items below, in [`docs/compatibility.md`](docs/compatibility.md) and in
@@ -22,7 +22,7 @@ compatibility is still the honest weak point, and the Windows ARM64 GUI has neve
 | **Next games on the SD card** | **12 `.nex` launch and render**, 5 NextBASIC programs and NEXTipede also run | measured |
 | **itch.io catalogue of Next titles** | **108**: 99 launch and render, 1 known issue (Funky Monkey Kid, an OS limit), 8 untested (5 paid, 1 without files, 2 with nothing loadable) | measured, screens read by eye |
 | **Z80N opcode vectors captured from the FPGA HDL** | **8567, all green** | measured |
-| **Open work items** | **4** (1 correctness note, 2 product, 1 research), plus item 2 kept as a closed record | counted from this page |
+| **Open work items** | **5** (1 correctness note, 3 product, 1 research), plus item 2 kept as a closed record | counted from this page |
 | **Time and effort estimates** | none kept | not estimated |
 
 Nothing on this page is a percentage, because no weighted parity measure exists for this project. Counts above are
@@ -50,7 +50,7 @@ hardware changes are modelled; see item 8.
 | ZX80, ZX81 | supported (`pkg/zx8x`, [zx80-zx81.md](docs/zx80-zx81.md)) | none listed |
 | 48K, 128K, +2, +2A, +3 | mature; +3 disk FDC proven on 6 reference-compared titles | item 5 (breadth) |
 | Pentagon 128 | boots | none listed |
-| SAM Coupé | boots to BASIC ([sam-coupe.md](docs/sam-coupe.md)) | stereo audio, GUI disk load, symbol keys |
+| SAM Coupé | boots to BASIC, stereo SAA1099 and beeper, typed-character symbol keys, disks and SBT from File → Load SAM Disk ([sam-coupe.md](docs/sam-coupe.md)) | SAM-specific debugger views |
 | Spectrum Next | cold-boots NextZXOS to the desktop ([spectrum-next.md](docs/spectrum-next.md)) | item 5 |
 
 ## By dimension
@@ -63,7 +63,7 @@ hardware changes are modelled; see item 8.
 | Timing fidelity | no known knife-edge title; TX-1696's was the raster counter, fixed in v1.12.4 | Do not re-derive |
 | Performance | a saturated Copper list costs 6.1 ms a frame, 30% of a 50 Hz budget (was 108 ms) | `BenchmarkSaturatedCopperFrame` |
 | Time travel and debugging | reverse debugging, snapshot rewind and `replay-back` on every machine, into frames the loop ran; 256-checkpoint ring with shared memory | `DEBUGGER.md` |
-| Platforms | Windows ARM64 core proven, GUI blocked upstream | item 6 |
+| Platforms | Windows ARM64 core proven, GUI blocked upstream; Android and iOS built, not yet run on a phone; classic machines run in a browser as WebAssembly | items 6, 9, `docs/web.md` |
 | Out of scope | Wi-Fi, IF1 RS-232, NR$0B GPIO, SAM MIDI/IDE, Beta density bit | Catalogued below |
 
 ## Upcoming
@@ -97,7 +97,7 @@ behaviour). If you change one, re-check the citation.
 
 ---
 
-## CURRENT STATE (2026-11-24, after v1.13.3)
+## CURRENT STATE (2026-12-10, v1.14.0)
 
 Every machine listed above boots and is interactive. The classic line is
 mature. The Next cold-boots NextZXOS through the real FPGA chain to an
@@ -585,6 +585,27 @@ to leave it stalled, not to work around it here.
   (`pkg/zxlog/color.go`). Not ARM-specific: it affected every legacy Windows
   console on any architecture.
 
+### 9. [product] Android and iOS: built, not yet run on a phone
+
+Added 2026-12-10. `cmd/zx_go/mobile.go` (build tags `android || ios || mobile`)
+is a touch front end over the unchanged core; `docs/mobile.md` has the build.
+What is proven and what is not:
+
+- [x] Package `main` compiles for `ios/arm64` and `android/arm64`, including
+  `modernc.org/sqlite`, `golang.org/x/term` and oto v2.4.2.
+- [x] `make mobile-android` packages a debug APK; `make mobile-ios-sim`
+  packages a simulator app that installs, launches and keeps running.
+- [x] Keyboard, latching shifts, joystick, machine switch and reset driven by
+  pointer through Fyne's mobile driver (`make mobile-preview`).
+- [ ] **Runs on an Android device or emulator.** Needs `adb` or an emulator
+  image, which needs the Android SDK licence accepted.
+- [ ] **Renders in the iOS simulator.** Black on iOS 26.5 and 27.2; a bare Fyne
+  label app is black too, so the simulator's OpenGL ES path, not zx_go.
+- [ ] **Signed iOS device build.** No manually managed profile for
+  `com.conorarmstrong.zxgo` exists yet.
+- [ ] **Speed on a phone.** The Next at 28 MHz is excluded anyway; the classic
+  machines have not been timed on ARM phone cores.
+
 ### 8. [research] Core 3.03 hardware behaviour is not modelled
 
 The release targets table above is met for the distribution, the OS and the core ID. The hardware under
@@ -805,6 +826,9 @@ Newest first. Earlier history is in `CHANGELOG.md` and git.
 
 | Date | What landed |
 |---|---|
+| 2026-12-10 | Beta Disk: TR-DOS finds a mounted disk (the WD1793 index pulse), so real `.trd` images boot, and truncated `.trd` dumps load. Next: DAC ports decode under NR$08 bit 3 and NR$84, NR$82-85 reset values, NR$31 in the raster journal. SAM Coupé row corrected (stereo, symbol keys and GUI disk load were already done). |
+| 2026-12-10 | Android and iOS builds: touch keyboard with latching shifts, touch joystick, machine picker, picker loading, pause/reset; APK and simulator app package (item 9). |
+| 2026-12-10 | Browser: the classic machines run as WebAssembly in a web page (`make web`, `docs/web.md`): ROMs embedded, canvas video, Web Audio sound, any-layout keyboard, snapshot and tape files from disk with fast tape load. 50 fps in headless Chrome. Next, SAM Coupe, ZX80/81, disks and peripherals are not in the page. |
 | 2026-11-25 | Next: NR$03 machine timing (48K, 128K, +3, Pentagon) drives the frame, interrupt, contention, floating bus, Copper, line interrupt and NR$1E/$1F, latched at the frame sync; power-on is +3. The Multiface runs the FPGA state machine and hides the divMMC; snapshots load; Funky Monkey Kid traced to NextZXOS's snapshot loader; the fortuneteller runs on the Z-machine; 3.02.05 boot path is the default when its loader is installed; NR$08 bit 6 latches at hc(8) and gates port contention; $7FFD and the ULA+ ports contend; NR$69/22/C4 reach the Timex register. |
 | 2026-11-24 | Debugger: `replay-back` steps back into frames the loop ran, GUI and headless, render included; consecutive checkpoints share unchanged memory (64 Next checkpoints 4.5 MB, was 149 MB) and the default ring is 256. |
 | 2026-11-24 | Next: a busy Copper list costs 6.1 ms a frame, was 108 ms (each pixel painted once, layer renders cached per row, guarded by a per-register differential test); the zxnDMA charges each bus trip (START_DMA, WAITING_ACK, FINISH_DMA, and WAITING_ACK per byte after a prescaler wait); RETI raises `reti_decode` on the IM2 chain (GHDL scenario s7); TX-1696's marginality traced to the pre-v1.12.4 raster counter. |
@@ -825,6 +849,9 @@ Newest first. Earlier history is in `CHANGELOG.md` and git.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-10 | minor | SAM Coupé row no longer lists stereo audio, GUI disk load and symbol keys as open; they were done. Progress log row added. |
+| 2026-12-10 | minor | Item 9 added (Android and iOS builds); Platforms row and open-item count updated. |
+| 2026-12-10 | minor | Browser (WebAssembly) build added to the Platforms row and the progress log. |
 | 2026-11-24 | major | Items 1, 3 and 7 done and removed, findings moved to "Do not re-derive" and "Key invariants"; item 2 closed and kept as a record; item 5 updated with the 128K snapshot class and the catalogue screening. Summary tables and Upcoming rewritten. |
 | 2026-11-16 | minor | Item 2: NMI term and in-block arbitration done; divMMC RETN rule done; left are a frame INT past the frame end inside a block, `o_reti_decode` and UART 1. NR$0B catalogue entry narrowed to the GPIO modes. |
 | 2026-11-15 | minor | Item 2 narrowed to the NMI term and in-block arbitration; item 8 rows for NR$A0 and `spi_active` closed. |

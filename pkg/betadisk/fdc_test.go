@@ -179,3 +179,44 @@ func TestFDCForceInterrupt(t *testing.T) {
 		t.Error("Busy not cleared by Force Interrupt")
 	}
 }
+
+// indexEdges clocks the controller through n revolutions, reading the status
+// register every 1000 T-states, and counts the rising edges of the Type I
+// index-pulse bit (S1).
+func indexEdges(f *FDC, revolutions int) int {
+	edges, prev := 0, f.ReadStatus()&statusIndex != 0
+	for t := uint64(1000); t <= uint64(revolutions)*IndexPeriodTStates; t += 1000 {
+		f.Tick(t)
+		cur := f.ReadStatus()&statusIndex != 0
+		if cur && !prev {
+			edges++
+		}
+		prev = cur
+	}
+	return edges
+}
+
+// A spinning disk puts one index pulse a revolution on Type I status bit 1
+// (WD1793 datasheet, Type I status register S1: set when the index mark is
+// detected). TR-DOS decides whether a disk is present by watching that bit
+// change after a Restore (ROM $3DAD), so without the pulse it reports "No disk".
+func TestFDCIndexPulseOncePerRevolution(t *testing.T) {
+	f := NewFDC()
+	f.Mount(0, NewImage(80, 2))
+	f.Tick(0)
+	f.WriteCommand(0x0B) // Restore: Type I status from here on
+	if got := indexEdges(f, 3); got != 3 {
+		t.Errorf("%d index pulses in 3 revolutions, want 3", got)
+	}
+}
+
+// An empty drive sends no index pulses: the signal comes from the disk's
+// index hole.
+func TestFDCNoIndexPulseWithoutADisk(t *testing.T) {
+	f := NewFDC()
+	f.Tick(0)
+	f.WriteCommand(0x0B)
+	if got := indexEdges(f, 2); got != 0 {
+		t.Errorf("%d index pulses from an empty drive, want 0", got)
+	}
+}

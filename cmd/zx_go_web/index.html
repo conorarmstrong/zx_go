@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zx_go - ZX Spectrum in your browser</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 14px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; }
+  #bar { display: flex; gap: 8px; align-items: center; padding: 8px; flex-wrap: wrap; justify-content: center; }
+  button, select, label.file { background: #2a2a2a; color: #ddd; border: 1px solid #555; border-radius: 4px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover, label.file:hover { background: #3a3a3a; }
+  button:disabled { opacity: .4; cursor: default; }
+  #stage { position: relative; }
+  canvas { display: block; background: #000; image-rendering: pixelated; width: min(96vw, calc((100vh - 120px) * 1.25)); aspect-ratio: 5 / 4; }
+  #overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(0,0,0,.75); }
+  #overlay[hidden] { display: none; }
+  #overlay button { font-size: 18px; padding: 10px 22px; }
+  #msg { min-height: 1.4em; padding: 4px; color: #9c9; }
+  #msg.err { color: #f88; }
+  small { color: #888; max-width: 760px; text-align: center; padding: 0 8px 12px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <select id="model" title="Machine">
+    <option value="48k">ZX Spectrum 48K</option>
+    <option value="128k">ZX Spectrum 128K</option>
+    <option value="plus2">ZX Spectrum +2</option>
+    <option value="plus2a">ZX Spectrum +2A</option>
+    <option value="plus3">ZX Spectrum +3</option>
+    <option value="pentagon">Pentagon 128</option>
+  </select>
+  <button id="reset" disabled>Reset</button>
+  <button id="pause" disabled>Pause</button>
+  <label class="file">Load .sna .z80 .szx .tap .tzx<input id="file" type="file" accept=".sna,.z80,.szx,.tap,.tzx" hidden></label>
+</div>
+<div id="stage">
+  <canvas id="screen" width="320" height="256"></canvas>
+  <div id="overlay">
+    <button id="start" disabled>Loading emulator...</button>
+    <span>Click to start (browsers need a click before they allow sound)</span>
+  </div>
+</div>
+<div id="msg"></div>
+<small>Keyboard: letters and digits are the Spectrum keys. Left Shift is CAPS SHIFT; Right Shift, Ctrl and Alt are SYMBOL SHIFT.
+Typed punctuation works on any layout. Backspace is DELETE, arrows are CAPS SHIFT plus 5-8, Esc or Tab is BREAK.
+For a tape, load the file, then type LOAD "" and press Enter (on a 128K pick Tape Loader).</small>
+
+<script src="wasm_exec.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const say = (text, err) => { $('msg').textContent = text; $('msg').className = err ? 'err' : ''; };
+
+const go = new Go();
+WebAssembly.instantiateStreaming(fetch('zx_go.wasm'), go.importObject)
+  .catch(() => fetch('zx_go.wasm').then(r => r.arrayBuffer()).then(b => WebAssembly.instantiate(b, go.importObject)))
+  .then(r => { go.run(r.instance); })
+  .catch(e => say('Could not load the emulator: ' + e, true));
+
+window.addEventListener('zxgo-ready', () => {
+  const zx = window.zxgo;
+  let started = false, paused = false;
+  const typing = e => ['SELECT', 'INPUT'].includes(e.target.tagName);
+
+  $('start').disabled = false;
+  $('start').textContent = 'Start';
+  $('start').onclick = () => {
+    zx.start($('model').value);
+    started = true;
+    $('overlay').hidden = true;
+    $('reset').disabled = $('pause').disabled = false;
+    say('Running ' + $('model').selectedOptions[0].text);
+    $('model').blur();
+  };
+  $('model').onchange = () => {
+    if (!started) return;
+    zx.start($('model').value);
+    paused = false; zx.setPaused(false); $('pause').textContent = 'Pause';
+    say('Running ' + $('model').selectedOptions[0].text);
+    $('model').blur();
+  };
+  $('reset').onclick = () => { zx.reset(); $('reset').blur(); };
+  $('pause').onclick = () => {
+    paused = !paused;
+    zx.setPaused(paused);
+    $('pause').textContent = paused ? 'Resume' : 'Pause';
+    $('pause').blur();
+  };
+  $('file').onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    if (!started) { say('Press Start first, then load the file.', true); return; }
+    const err = zx.loadFile(f.name, new Uint8Array(await f.arrayBuffer()));
+    say(err ? err : 'Loaded ' + f.name, !!err);
+  };
+
+  window.addEventListener('keydown', e => {
+    if (typing(e) || e.metaKey) return;
+    if (zx.keyDown(e.code, e.key)) e.preventDefault();
+  });
+  window.addEventListener('keyup', e => {
+    if (typing(e)) return;
+    zx.keyUp(e.code);
+  });
+  window.addEventListener('blur', () => zx.releaseAll());
+});
+</script>
+</body>
+</html>

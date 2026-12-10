@@ -72,6 +72,65 @@ func TestMountTRDBadImage(t *testing.T) {
 	}
 }
 
+// TR-DOS tells a disk from an empty drive by running a drive-ready check
+// (ROM $3DAD) after a Restore: it waits up to 65536 pairs of status reads for
+// the Type I index bit to change, and falls through to $3EE7, the "No disk"
+// error, if it never does. This drives the real ROM from 48 BASIC into
+// TR-DOS and types RUN, and fails if the ROM reaches that error with a disk in
+// the drive.
+func TestTRDOSFindsAMountedDisk(t *testing.T) {
+	const noDiskError = 0x3EE7
+	emu, err := newEmulator(roms.ModelPentagon)
+	if err != nil {
+		t.Fatalf("newEmulator(Pentagon): %v", err)
+	}
+	if err := emu.mountTRD(0, blankTRD(t)); err != nil {
+		t.Fatalf("mountTRD: %v", err)
+	}
+	sawNoDisk, sawReadyCheck := false, false
+	emu.cpu.AddPreFetchHook("test-nodisk", func(pc uint16) {
+		if emu.mem.IsBetaActive() {
+			sawNoDisk = sawNoDisk || pc == noDiskError
+			sawReadyCheck = sawReadyCheck || pc == 0x3DAD
+		}
+	})
+	frame := 0
+	run := func(n int) {
+		for i := 0; i < n; i++ {
+			emu.cpu.ExecuteFrame(frameTStatesForModel(roms.ModelPentagon))
+			frame++
+		}
+	}
+	tap := func(keys ...[2]int) { // {row, mask}
+		for _, k := range keys {
+			emu.kbd.PressMatrixKey(k[0], byte(k[1]), true)
+		}
+		run(30)
+		for _, k := range keys {
+			emu.kbd.PressMatrixKey(k[0], byte(k[1]), false)
+		}
+		run(30)
+	}
+	// 48 BASIC, then what RANDOMIZE USR 15616 does: enter TR-DOS at $3D00.
+	emu.mem.PageMemory(0x10)
+	emu.cpu.PC = 0
+	run(100)
+	for i, b := range []byte{0xCD, 0x00, 0x3D, 0x18, 0xFE} { // CALL $3D00; JR $
+		emu.mem.Write(uint16(0x8000+i), b)
+	}
+	emu.cpu.PC = 0x8000
+	run(100)
+	tap([2]int{2, 0x08}) // R: RUN
+	tap([2]int{6, 0x01}) // ENTER
+	run(400)
+	if !sawReadyCheck {
+		t.Fatal("never reached the TR-DOS drive-ready check: the key sequence no longer gets to RUN")
+	}
+	if sawNoDisk {
+		t.Error("TR-DOS reported \"No disk\" with a disk in the drive")
+	}
+}
+
 // Sanity: a blank image is the size LoadImage expects (guards the test helper).
 func TestBlankTRDSize(t *testing.T) {
 	data, err := os.ReadFile(blankTRD(t))

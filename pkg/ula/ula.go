@@ -879,8 +879,9 @@ func (u *ULA) paintBorder(changes []borderChange, colour byte) {
 				continue
 			}
 			c := u.borderRGBA(colour)
-			for px := x; px < x+unitPx; px++ {
-				u.img.SetRGBA(px, y, c)
+			dst := u.img.Pix[u.img.PixOffset(x, y):][:unitPx*4]
+			for i := 0; i < len(dst); i += 4 {
+				dst[i], dst[i+1], dst[i+2], dst[i+3] = c.R, c.G, c.B, c.A
 			}
 		}
 	}
@@ -1042,7 +1043,7 @@ func (u *ULA) render() *image.RGBA {
 		fill := u.ulaDisabledFill()
 		for y := 0; y < TotalHeight; y++ {
 			for x := 0; x < TotalWidth; x++ {
-				u.img.Set(x, y, fill)
+				u.img.SetRGBA(x, y, fill)
 			}
 		}
 		if u.nextCompositor != nil {
@@ -1098,14 +1099,15 @@ func (u *ULA) render() *image.RGBA {
 				ink, paper = paper, ink
 			}
 
+			// Straight into Pix: image.Set boxes each colour.RGBA into an
+			// interface, one heap allocation per pixel.
+			dst := u.img.Pix[u.img.PixOffset(BorderLeft+x*8, BorderTop+y):][:32]
 			for bit := 0; bit < 8; bit++ {
-				px := BorderLeft + (x*8 + bit)
-				py := BorderTop + y
+				c := paper
 				if (pixels & (0x80 >> bit)) != 0 {
-					u.img.Set(px, py, ink)
-				} else {
-					u.img.Set(px, py, paper)
+					c = ink
 				}
+				dst[bit*4], dst[bit*4+1], dst[bit*4+2], dst[bit*4+3] = c.R, c.G, c.B, c.A
 			}
 		}
 	}
@@ -1263,7 +1265,7 @@ func (u *ULA) applyNextLoRes() {
 		}
 		u.nextLoRes.ComposeULARow(y, row)
 		for x := 0; x < ScreenWidth; x++ {
-			u.img.Set(BorderLeft+x, BorderTop+y, row[x])
+			u.img.SetRGBA(BorderLeft+x, BorderTop+y, row[x])
 		}
 	}
 }

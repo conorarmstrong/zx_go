@@ -151,6 +151,11 @@ type emulator struct {
 	// trap-accelerated) finishes in seconds. Toggled from the Tape menu.
 	fastTape atomic.Bool
 
+	// Fast-forward (fastforward.go): fastForwardHeld while F9 is down,
+	// fastForwardLatched by the Emulator menu toggle.
+	fastForwardHeld    atomic.Bool
+	fastForwardLatched atomic.Bool
+
 	// tapeReadActive tracks whether the previous tick saw a tape-loader-like
 	// rate of port-$FE reads. Turbo only engages while this holds, so once a
 	// game stops loading and starts running (e.g. its menu), turbo disengages
@@ -1096,12 +1101,15 @@ func (e *emulator) startKeyProcessor() {
 		for {
 			select {
 			case ks := <-e.keyQueue:
-				// Process the key state change
+				// Process the key state change. e.sam and e.kbd are part of
+				// the swappable core, so dispatch under coreMu.
+				e.coreMu.Lock()
 				if e.sam != nil {
 					e.samSetKey(ks.key, ks.pressed)
 				} else {
 					e.kbd.HandleKeyWithModifiers(ks.key, ks.pressed, false, false, false, false)
 				}
+				e.coreMu.Unlock()
 			case <-e.stopChan:
 				return
 			}
@@ -1116,8 +1124,11 @@ func (e *emulator) handleKeyDown(ev *fyne.KeyEvent) {
 		return
 	}
 
-	// Quick save (F2) / quick load (F4) state slot.
+	// Quick save (F2) / quick load (F4) state slot; fast-forward (F9).
 	switch ev.Name {
+	case fastForwardKey:
+		e.fastForwardHeld.Store(true)
+		return
 	case fyne.KeyF2:
 		if err := e.quickSaveState(); err != nil {
 			slog.Warn("quick-save failed", "err", err)
@@ -1290,6 +1301,10 @@ func (e *emulator) handleTypedRune(r rune) {
 }
 
 func (e *emulator) handleKeyUp(ev *fyne.KeyEvent) {
+	if ev.Name == fastForwardKey {
+		e.fastForwardHeld.Store(false)
+		return
+	}
 	e.keyMutex.Lock()
 	wasPressed := e.physicalKeys[ev.Name]
 	delete(e.physicalKeys, ev.Name)
@@ -1328,17 +1343,29 @@ func (e *emulator) handleKeyUp(ev *fyne.KeyEvent) {
 // Sonic running rightward after focus returned. Clears the host-key tracking,
 // the pending key queue, the Kempston joystick bits, and the keyboard matrix.
 func (e *emulator) releaseAllInput() {
+	e.fastForwardHeld.Store(false)
 	e.keyMutex.Lock()
 	e.physicalKeys = make(map[fyne.KeyName]bool)
 	e.keyMutex.Unlock()
-	for len(e.keyQueue) > 0 {
-		<-e.keyQueue
-	}
+	e.drainKeyQueue()
 	if e.ula != nil {
 		e.ula.KempstonState = 0
 	}
 	if e.kbd != nil {
 		e.kbd.ReleaseAll()
+	}
+}
+
+// drainKeyQueue discards pending key events without ever blocking. The key
+// goroutine consumes the same channel, so a len() check followed by a bare
+// receive can lose the last event to it and park here for good.
+func (e *emulator) drainKeyQueue() {
+	for {
+		select {
+		case <-e.keyQueue:
+		default:
+			return
+		}
 	}
 }
 
@@ -1459,7 +1486,8 @@ func (e *emulator) run(a fyne.App, screen *canvas.Image) {
 						// keeps running at 64x at its menu (rapid attract cycling)
 						// with audio muted.
 						turbo := e.fastTape.Load() && e.tapeLoadingActive() && e.tapeReadActive
-						if turbo {
+						ff := e.fastForwarding()
+						if turbo || ff {
 							n = tapeTurboFramesPerTick
 						}
 						// Mute for the whole fast-tape load, not just the turbo
@@ -1471,7 +1499,7 @@ func (e *emulator) run(a fyne.App, screen *canvas.Image) {
 						// only when the tape auto-pauses (so music plays) or when
 						// fast-tape is off (so the real loading sound is audible).
 						if e.ula != nil {
-							e.ula.SetFastLoad(e.tapeAudioMuted())
+							e.ula.SetFastLoad(e.tapeAudioMuted() || ff)
 						}
 						heavyReads := false
 						// The loop's own bookkeeping after the frames, before
@@ -1503,7 +1531,16 @@ func (e *emulator) run(a fyne.App, screen *canvas.Image) {
 								afterFrames()
 							})
 						} else {
+							burstStart := time.Now()
 							for k := 0; k < n; k++ {
+								if burstShouldStop(ff, k, time.Since(burstStart), period) {
+									break
+								}
+								// The previous frame's peripheral tick; the
+								// last frame's comes from frameTail.
+								if k > 0 && e.peripherals != nil {
+									e.peripherals.Frame()
+								}
 								var before uint64
 								if e.ula != nil {
 									before = e.ula.FEReadCount()
@@ -1511,9 +1548,6 @@ func (e *emulator) run(a fyne.App, screen *canvas.Image) {
 								e.cpu.ExecuteFrame(e.frameBudget(e.model))
 								if e.ula != nil && e.ula.FEReadCount()-before > tapeLoadReadThreshold {
 									heavyReads = true
-								}
-								if k+1 < n && e.peripherals != nil {
-									e.peripherals.Frame()
 								}
 							}
 							afterFrames()
@@ -1676,6 +1710,7 @@ func (e *emulator) reboot() {
 // every frame.
 func (e *emulator) rebootLocked() {
 	slog.Info("rebooting emulator")
+	e.cancelKeyMacroLocked()
 	if e.zx8x != nil {
 		e.zx8x.Reset()
 		return
@@ -1750,9 +1785,7 @@ func (e *emulator) rebootLocked() {
 	e.keyMutex.Unlock()
 
 	// Drain key queue
-	for len(e.keyQueue) > 0 {
-		<-e.keyQueue
-	}
+	e.drainKeyQueue()
 	if e.ula != nil {
 		e.ula.KempstonState = 0
 	}
@@ -1907,6 +1940,7 @@ func applySnapshotToEmulator(emu *emulator, snap *snapshot.Snapshot) error {
 // snapshot rewrites the CPU registers and the whole of RAM, all of which the
 // emulation goroutine reads every frame.
 func applySnapshotToEmulatorLocked(emu *emulator, snap *snapshot.Snapshot) error {
+	emu.cancelKeyMacroLocked()
 	if err := emu.spectrumOnlyFeature(); err != nil {
 		return err
 	}
@@ -2824,6 +2858,11 @@ func menuBarHeight() float32 {
 }
 
 func main() {
+	// Android/iOS builds run the touch front end instead (mobile.go).
+	if mobileMain != nil {
+		mobileMain()
+		return
+	}
 	flags := parseCLI()
 	zxlog.Setup(flags.logLevel)
 	zxlog.Banner()
@@ -2887,6 +2926,10 @@ func main() {
 	// hooks against a freshly-constructed emulator, run frames,
 	// optionally dump state, exit.
 	if flags.headless {
+		if err := headlessOpenError(flags.open); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		// The SAM has its own memory/IO and isn't wired into runHeadless's
 		// Spectrum-bound instrumentation; use its dedicated headless path.
 		if flags.startInSAM {
@@ -3369,29 +3412,39 @@ func main() {
 	// handler. On success the path is prepended to cfg.RecentFiles
 	// and a config save is triggered; the caller decides whether to
 	// refresh the recent submenu UI.
-	loadFileByPath := func(path string) (string, error) {
+	// A .zip is opened by extracting the first loadable file it holds and
+	// loading that (archive.go); the recent list keeps the archive's path.
+	var loadFileByPath func(path string) (string, error)
+	loadFileByPath = func(path string) (string, error) {
 		ext := strings.ToLower(filepath.Ext(path))
+		if ext == ".zip" {
+			dir, err := archiveExtractDir(path)
+			if err != nil {
+				return "", err
+			}
+			inner, err := extractLoadable(path, dir)
+			if err != nil {
+				return "", err
+			}
+			kind, err := loadFileByPath(inner)
+			if err != nil {
+				return "", fmt.Errorf("%s (from %s): %w", filepath.Base(inner), filepath.Base(path), err)
+			}
+			return kind + " (" + filepath.Base(inner) + ")", nil
+		}
 		if err := emu.admitFileForMachine(ext); err != nil {
 			return "", err
 		}
 		switch ext {
-		case ".tap":
-			tp := ula.NewTapePlayer()
-			if err := tp.LoadTAP(path); err != nil {
-				return "", fmt.Errorf("load TAP: %w", err)
+		case ".tap", ".tzx":
+			if err := loadTapeFile(emu, path); err != nil {
+				return "", err
 			}
-			emu.ula.SetTapePlayer(tp)
-			tp.Play()
-			slog.Info("tape loaded", "format", "TAP", "blocks", tp.BlockCount(), "path", path)
-			return "tape", nil
-		case ".tzx":
-			tp := ula.NewTapePlayer()
-			if err := tp.LoadTZX(path); err != nil {
-				return "", fmt.Errorf("load TZX: %w", err)
+			// Load Tape in the Tapes submenu only inserts, for a later
+			// side of a multi-load game; Open File starts the tape.
+			if autostartTapesEnabled(cfg) && emu.autostartTape() {
+				return "tape, starting it", nil
 			}
-			emu.ula.SetTapePlayer(tp)
-			tp.Play()
-			slog.Info("tape loaded", "format", "TZX", "blocks", tp.BlockCount(), "path", path)
 			return "tape", nil
 		case ".z80", ".sna", ".szx":
 			snap := snapshot.New()
@@ -3477,7 +3530,7 @@ func main() {
 			emu.confirmImportNex(filepath.Base(path), data)
 			return "Loading " + filepath.Base(path) + " via NextZXOS…", nil
 		default:
-			return "", fmt.Errorf("unrecognised file extension %q (supported: .tap .tzx .z80 .sna .szx .rzx; .nex requires Next mode)", ext)
+			return "", fmt.Errorf("unrecognised file extension %q (supported: .tap .tzx .z80 .sna .szx .rzx .opd .p .o .zip; .nex requires Next mode)", ext)
 		}
 	}
 
@@ -3583,7 +3636,7 @@ func main() {
 					fyne.Do(func() { w.MainMenu().Refresh() })
 					dialog.ShowInformation("Opened", fmt.Sprintf("Loaded %s from:\n%s", kind, filepath.Base(path)), w)
 				}, w)
-				fd.SetFilter(storage.NewExtensionFileFilter([]string{".tap", ".tzx", ".z80", ".sna", ".szx", ".rzx", ".nex", ".p", ".81", ".o", ".80"}))
+				fd.SetFilter(storage.NewExtensionFileFilter(append(append([]string{}, openFileExts...), ".zip")))
 				showFileDialog(fd, w)
 			}),
 			recentSubmenu,
@@ -4114,6 +4167,18 @@ func main() {
 					}
 					return item
 				}(),
+				func() *fyne.MenuItem {
+					item := fyne.NewMenuItem("Auto-Start Tapes on Open", nil)
+					item.Checked = autostartTapesEnabled(cfg)
+					item.Action = func() {
+						on := !autostartTapesEnabled(cfg)
+						cfg.AutoStartTapes = &on
+						item.Checked = on
+						saveConfig()
+						fyne.Do(func() { w.MainMenu().Refresh() })
+					}
+					return item
+				}(),
 				fyne.NewMenuItem("Tape Browser...", func() {
 					tp := emu.ula.GetTapePlayer()
 					if tp == nil {
@@ -4563,6 +4628,16 @@ func main() {
 		fyne.NewMenu("Emulator",
 			fyne.NewMenuItem("Reboot", emu.reboot),
 			fyne.NewMenuItem("Pause/Resume", emu.togglePause),
+			func() *fyne.MenuItem {
+				item := fyne.NewMenuItem("Fast Forward (or hold F9)", nil)
+				item.Action = func() {
+					on := !emu.fastForwardLatched.Load()
+					emu.fastForwardLatched.Store(on)
+					item.Checked = on
+					fyne.Do(func() { w.MainMenu().Refresh() })
+				}
+				return item
+			}(),
 			fyne.NewMenuItem("Enter Poke...", func() {
 				entry := widget.NewMultiLineEntry()
 				entry.SetPlaceHolder("ADDR VALUE\n5C3A FF\n0x4000,0x55\n; comments allowed")
@@ -4826,9 +4901,33 @@ func main() {
 	emu.run(a, screen)
 	emu.togglePause() // Start in a running state
 
+	// A file named on the command line opens as File -> Open would; --tape
+	// only inserts, as its help says. Errors wait for the real content,
+	// which replaces the splash.
+	var startupErr error
+	if flags.tape != "" {
+		startupErr = loadTapeFile(emu, flags.tape)
+	}
+	if flags.open != "" {
+		path := flags.open
+		if abs, err := filepath.Abs(path); err == nil {
+			path = abs
+		}
+		if _, err := loadFileByPath(path); err != nil {
+			startupErr = err
+		} else {
+			cfg.AddRecent(path)
+			saveConfig()
+			refreshRecentMenu()
+		}
+	}
+
 	showSplash(w, func() {
 		w.SetContent(content)
 		w.Canvas().Focus(keyboardWidget)
+		if startupErr != nil {
+			dialog.ShowError(startupErr, w)
+		}
 	})
 
 	// Set up cleanup on window close

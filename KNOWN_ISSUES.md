@@ -124,6 +124,25 @@ than dropped.
 
 ## Recently fixed
 
+### TR-DOS said "No disk" for every `.trd`
+
+TR-DOS's drive-ready check (ROM `$3DAD`) sends a Restore and then waits for the
+WD1793's Type I index bit to change between two status reads, giving up after
+65536 pairs and reporting "No disk" (`$3EE7`). The Beta Disk modelled no
+rotating disk, so bit 1 never changed and no image could boot, however good. The
+disk now turns at 300 rpm against the CPU clock and raises one index pulse a
+revolution while a disk is in the drive. Two real images (Project X, Donkey)
+now reach their own menus through the real TR-DOS 5.03 ROM.
+
+A second cause hid behind it: most `.trd` files are dumps with their trailing
+zero bytes cut off, and were refused as "not a standard disk size" (593 of the
+658 in the Super Collection). They load now, padded to the geometry the disk's
+own system sector names.
+
+The pulse width is not documented for the drive TR-DOS was written against, so 4
+ms is a representative figure. The ROM only looks for a change between two reads
+tens of T-states apart, so no TR-DOS behaviour depends on it.
+
 ### `watch-nextreg` crashed the emulator on a non-Next machine
 
 NextRegs exist only on the Next, and `cmd/zx_go/next.go` nils `nextRegs` for

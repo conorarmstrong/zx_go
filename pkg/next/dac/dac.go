@@ -56,7 +56,17 @@ type Bank struct {
 	events []dacEvent
 	startL byte
 	startR byte
+
+	// gate, when set, supplies the DAC enable (NR$08 bit 3) and the port mode
+	// enables (NR$84) the FPGA decodes the DAC ports under.
+	gate func() (enabled bool, modes byte)
 }
+
+// SetPortGate makes WritePort decode as the FPGA does: a port reaches a channel
+// only in a mode NR$84 enables (zxnext.vhd:2429-2435, 2658-2664) and only while
+// the DAC itself is enabled (NR$08 bit 3, :2775-2778). Without a gate every
+// mode is taken as enabled, which is what the NR$82-85 reset values give.
+func (b *Bank) SetPortGate(gate func() (enabled bool, modes byte)) { b.gate = gate }
 
 type dacEvent struct {
 	tstateOffset int
@@ -144,6 +154,9 @@ func (b *Bank) Level(c Channel) byte {
 // handled), false otherwise — the caller (ULA's port dispatcher)
 // uses this as a fall-through signal.
 func (b *Bank) WritePort(port uint16, val byte) bool {
+	if b.gate != nil {
+		return b.writeGated(byte(port), val)
+	}
 	// Port to channel, straight off the FPGA's own table
 	// (zxnext.vhd:2652-2655, the comment above port_dac_A..D):
 	//
@@ -152,13 +165,12 @@ func (b *Bank) WritePort(port uint16, val byte) bool {
 	//	C  B3  -   -   4F  F9  4F -
 	//	D  -   FB  DF  5F  FB  -  5F
 	//
-	// This takes the union of every DAC mode, because the NR$82-85
-	// internal_port_enable bits that gate them on hardware are not
-	// plumbed here. Anything less than the whole table is worse than
-	// either: $5F and $DF were missing entirely, so a hard-panned right
-	// DAC was silent, and $FB drove only channel D, so a Covox or mono
-	// program came out hard-panned right for the same reason. See
-	// SounDrive for the mode-gated reference.
+	// This is the ungated table: the union of every DAC mode, which is what a
+	// bank with no SetPortGate decodes. $5F and $DF were missing from it
+	// once, so a hard-panned right DAC was silent, and $FB drove only channel
+	// D, so a Covox or mono program came out hard-panned right for the same
+	// reason. The machine installs a gate, so the NR$82-85 enable bits and
+	// NR$08 bit 3 decide what is decoded (writeGated).
 	switch port & 0xFF {
 	case 0x1F, 0xF1, 0x3F:
 		b.levels[ChannelA] = val
@@ -178,6 +190,28 @@ func (b *Bank) WritePort(port uint16, val byte) bool {
 		return false
 	}
 	return true
+}
+
+// writeGated is WritePort under the NR$08 / NR$84 enables. It reports whether
+// the port is decoded as a DAC port at all, which does not depend on the DAC
+// enable; the channels are only written while that is set.
+func (b *Bank) writeGated(lsb, val byte) bool {
+	enabled, modes := b.gate()
+	sd := SounDrive{
+		SD1: modes&0x02 != 0, SD2: modes&0x04 != 0,
+		StereoAD: modes&0x08 != 0, StereoBC: modes&0x10 != 0,
+		MonoFB: modes&0x20 != 0 && modes&0x04 == 0, // not alongside mode 2 (:2433)
+		MonoBC: modes&0x40 != 0, MonoDF: modes&0x80 != 0,
+	}
+	a, bb, c, d := sd.route(lsb)
+	if enabled {
+		for i, hit := range [4]bool{a, bb, c, d} {
+			if hit {
+				b.levels[i] = val
+			}
+		}
+	}
+	return a || bb || c || d
 }
 
 // Reset returns all four DAC levels to mid-scale and clears the event-timing

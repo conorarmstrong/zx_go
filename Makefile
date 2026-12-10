@@ -30,7 +30,7 @@ ifeq ($(UNAME_S),Darwin)
 LDFLAGS += -extldflags=-Wl,-no_warn_duplicate_libraries
 endif
 
-.PHONY: build test race vet lint clean run all
+.PHONY: build test race vet lint clean run all web web-serve
 
 all: build
 
@@ -65,5 +65,62 @@ lint:
 run: build
 	$(BINARY)
 
+# Browser (WebAssembly) build: see docs/web.md. Output is a static site in
+# bin/web that any file server can host; nothing is uploaded anywhere. The
+# wasm build has no cgo linker, so it takes only the version stamp.
+WEB_DIR  ?= $(BIN_DIR)/web
+WEB_PORT ?= 8080
+
+web:
+	mkdir -p $(WEB_DIR)
+	GOOS=js GOARCH=wasm $(GO) build -ldflags="-X $(VERSION_PKG).BuildDate=$(BUILD_DATE)" -o $(WEB_DIR)/zx_go.wasm ./cmd/zx_go_web
+	cp "$$($(GO) env GOROOT)/lib/wasm/wasm_exec.js" $(WEB_DIR)/wasm_exec.js
+	cp cmd/zx_go_web/index.html $(WEB_DIR)/index.html
+
+web-serve: web
+	@echo "serving $(WEB_DIR) on http://localhost:$(WEB_PORT)/"
+	python3 -m http.server $(WEB_PORT) --bind 127.0.0.1 --directory $(WEB_DIR)
+
 clean:
 	rm -rf $(BIN_DIR)
+
+# Mobile builds (docs/mobile.md). They use the fyne CLI
+# (go install fyne.io/tools/cmd/fyne@latest) and write to bin/mobile/.
+# fyne package builds in the source directory, so each target moves its
+# output out of cmd/zx_go afterwards.
+FYNE             ?= $(shell $(GO) env GOPATH)/bin/fyne
+ANDROID_NDK_HOME ?= /opt/homebrew/share/android-ndk
+MOBILE_DIR       := $(BIN_DIR)/mobile
+MOBILE_ID        := com.conorarmstrong.zxgo
+MOBILE_VERSION   ?= $(patsubst v%,%,$(shell sed -n 's/^const Version = "\(.*\)"/\1/p' pkg/version/version.go))
+MOBILE_BUILD     ?= 1
+MOBILE_FLAGS      = --app-id $(MOBILE_ID) --name zx_go --icon Icon.png \
+                    --app-version $(MOBILE_VERSION) --app-build $(MOBILE_BUILD)
+# Signed iOS device build: an Apple Development certificate in the keychain
+# and the name of a manually managed provisioning profile for $(MOBILE_ID).
+IOS_CERT         ?=
+IOS_PROFILE      ?=
+
+.PHONY: mobile-android mobile-ios-sim mobile-ios mobile-preview
+
+$(MOBILE_DIR):
+	mkdir -p $(MOBILE_DIR)
+
+mobile-android: $(MOBILE_DIR)
+	cd cmd/zx_go && ANDROID_NDK_HOME=$(ANDROID_NDK_HOME) $(FYNE) package --os android/arm64 $(MOBILE_FLAGS)
+	mv cmd/zx_go/zx_go.apk $(MOBILE_DIR)/
+
+mobile-ios-sim: $(MOBILE_DIR)
+	cd cmd/zx_go && $(FYNE) package --os iossimulator $(MOBILE_FLAGS)
+	rm -rf $(MOBILE_DIR)/zx-go-simulator.app
+	mv cmd/zx_go/zx-go.app $(MOBILE_DIR)/zx-go-simulator.app
+
+mobile-ios: $(MOBILE_DIR)
+	cd cmd/zx_go && $(FYNE) package --os ios $(MOBILE_FLAGS) \
+		--certificate "$(IOS_CERT)" --profile "$(IOS_PROFILE)"
+	rm -rf $(MOBILE_DIR)/zx-go.app
+	mv cmd/zx_go/zx-go.app $(MOBILE_DIR)/
+
+# The touch front end in a desktop window, through Fyne's mobile driver.
+mobile-preview:
+	$(GO) run -tags mobile ./cmd/zx_go

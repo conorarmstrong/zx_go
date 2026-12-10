@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/gob"
 	"fmt"
+
+	"github.com/conorarmstrong/zx_go/pkg/roms"
 )
 
 // Complete state capture, for rewind and for replaying execution forward from
@@ -222,15 +224,39 @@ func (m *Memory) LoadState(b []byte) error {
 	// impossible one has to be refused here: accepted, it would surface as a
 	// panic some instructions later with nothing left pointing at the cause.
 	// -1 is the write map's "this slot is ROM, drop the write" marker.
+	// The entry must also name something that exists: a RAM bank this model
+	// allocated, or (read map only) a ROM index below the ROM banks. The
+	// Next's $C000 slot is the exception to ">= 16 is ROM", as in Read.
 	for i, p := range s.ReadMap {
 		if p < -1 || p >= len(m.ram) {
 			return fmt.Errorf("memory: read map slot %d names page %d, outside the %d-bank pool", i, p, len(m.ram))
+		}
+		nextHighBank := m.currentModel == roms.ModelNext && i == 3
+		if p >= 16 && !nextHighBank {
+			if p-16 >= len(m.rom) {
+				return fmt.Errorf("memory: read map slot %d names ROM %d, past the %d ROM banks", i, p-16, len(m.rom))
+			}
+		} else if p >= 0 && m.ram[p] == nil {
+			return fmt.Errorf("memory: read map slot %d names page %d, which this model never allocated", i, p)
 		}
 	}
 	for i, p := range s.WriteMap {
 		if p < -1 || p >= len(m.ram) {
 			return fmt.Errorf("memory: write map slot %d names page %d, outside the %d-bank pool", i, p, len(m.ram))
 		}
+		if p >= 0 && m.ram[p] == nil {
+			return fmt.Errorf("memory: write map slot %d names page %d, which this model never allocated", i, p)
+		}
+	}
+	// An MMU slot indexes the pool through its 8K bank, 0xFF meaning "ROM half".
+	for i, over := range s.MMUOverride {
+		if b := int(s.SlotBank[i]) >> 1; over && s.SlotBank[i] != 0xFF && (b >= len(m.ram) || m.ram[b] == nil) {
+			return fmt.Errorf("memory: MMU slot %d names 8K bank %d, which this model never allocated", i, s.SlotBank[i])
+		}
+	}
+	// The renderer slices this page directly.
+	if s.ScreenPage < 0 || s.ScreenPage >= len(m.ram) || m.ram[s.ScreenPage] == nil {
+		return fmt.Errorf("memory: screen page %d is not an allocated bank", s.ScreenPage)
 	}
 
 	// The pool is copied into the live banks rather than swapped in wholesale,

@@ -463,8 +463,9 @@ func (e *Engine) PatternByte(addr uint16) byte {
 // the caller wants pure sprite output).
 //
 // Supports 4bpp/8bpp patterns, scale, mirror, rotate, collision
-// detection and anchor/relative sprites; the per-line bandwidth
-// (max-per-line) limit is not yet modelled.
+// detection and anchor/relative sprites, within the per-line clock budget
+// (clocksPerLine): sprites the walk runs out of time for are not drawn and
+// the max-per-line flag is raised.
 //
 // y is the display-scanline-index (0..191 for the active region).
 // Width is exposed as a parameter to avoid coupling to the

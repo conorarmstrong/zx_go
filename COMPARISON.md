@@ -110,15 +110,17 @@ interrupts. `--sam` or **Machine → SAM Coupé**. See `docs/sam-coupe.md`.
 | Compositor & per-layer priority | ✅ | ⚠️ | ⚠️ | ⚠️ |
 
 ⁷ MAME implements the collision bit; the "max sprites per line" status bit is a
-documented TODO. zx_go implements collision and the max-per-line status flag;
-the per-line *bandwidth* render limit is visual-only and deferred.
+documented TODO. zx_go implements collision, the max-per-line status flag and
+the per-line clock budget: a line whose sprite walk runs out of time drops the
+sprites it did not reach (`pkg/next/sprite`, `bandwidth_test.go`).
 ⁸ Copper in zx_go is paced per raster column over the real line length, four
 copper clocks a column, with a MOVE straddling a boundary paid out of the next
 column and compose ranges split at the pixel it wrote in, so hpos is no longer
 rounded to a scanline. CSpect/ZEsarUX Copper timing is documented as
 sub-scanline-imprecise.
-⁹ ULANext palette handling in zx_go is wired for the static-palette paths the OS
-boot exercises; per-scanline ULA palette writes are deferred.
+⁹ ULANext palette writes made by the CPU partway down the screen are replayed at
+their own display row (the raster journal), as are a short list of purely visual
+registers; the ULA's own scroll (NR$26/$27) still latches once per frame.
 
 > All four emulators describe their Next graphics pipeline as a work in
 > progress; cross-emulator and on-hardware verification is the norm.

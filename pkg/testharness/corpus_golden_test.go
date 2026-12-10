@@ -177,7 +177,7 @@ func TestCorpusGoldenFrames(t *testing.T) {
 // ROM — redistributable under Amstrad's permission and already vendored in the
 // tree — supplies a working IM1/RST environment for any program that needs one.
 // Requires installtest.RedirectConfig(t) first (sandbox guard).
-func installOpenBottomROM(t *testing.T) {
+func installOpenBottomROM(t testing.TB) {
 	t.Helper()
 	installtest.AssertSandboxed(t)
 	rom, err := roms.ReadEmbeddedROM("48.rom")

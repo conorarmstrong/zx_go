@@ -30,6 +30,10 @@ type Config struct {
 	// fill the window. Pointer so an absent value defaults to enabled: nil == on.
 	IntegerScale *bool `json:"integer_scale,omitempty"`
 
+	// AutoStartTapes makes File -> Open of a tape reset the machine and
+	// type its loading command. Pointer so an absent value means on.
+	AutoStartTapes *bool `json:"auto_start_tapes,omitempty"`
+
 	// Peripheral enable states. Restored at startup, saved on each toggle.
 	Disciple      bool   `json:"disciple,omitempty"`
 	Multiface     string `json:"multiface,omitempty"` // "" / "MF1" / "MF128" / "MF3"

@@ -360,6 +360,31 @@ func TestLoadStateRejectsOutOfRangeStateWithoutApplyingIt(t *testing.T) {
 	}
 }
 
+// Where the disk is in its turn decides when the next index pulse arrives, so
+// a rewind has to put it back.
+func TestStateCapturesDiskRotation(t *testing.T) {
+	it := NewInterface()
+	it.FDC.Mount(0, NewImage(80, 2))
+	it.FDC.Tick(0)
+	it.WritePort(0x001F, 0x0B) // Restore: Type I status
+	it.FDC.Tick(IndexPulseTStates + 100)
+	if it.ReadPort(0x001F)&statusIndex != 0 {
+		t.Fatal("index pulse still high past its width")
+	}
+	saved := it.SaveState()
+
+	it.FDC.Tick(IndexPeriodTStates + 50) // rebased counter, inside the next pulse
+	if it.ReadPort(0x001F)&statusIndex == 0 {
+		t.Fatal("no index pulse after a full revolution")
+	}
+	if err := it.LoadState(saved); err != nil {
+		t.Fatal(err)
+	}
+	if it.ReadPort(0x001F)&statusIndex != 0 {
+		t.Error("the restored disk is not where it was: index pulse high")
+	}
+}
+
 // firstDiff reports the index of the first differing byte, or -1.
 func firstDiff(a, b []byte) int {
 	for i := 0; i < len(a) && i < len(b); i++ {

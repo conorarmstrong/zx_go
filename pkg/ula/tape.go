@@ -3,9 +3,12 @@ package ula
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"sync"
+
+	"github.com/conorarmstrong/zx_go/pkg/atomicfile"
 )
 
 // TapePlayer handles TAP file playback by toggling the EAR bit.
@@ -158,7 +161,12 @@ func (tp *TapePlayer) LoadTAP(path string) error {
 	if err != nil {
 		return fmt.Errorf("failed to read TAP file: %w", err)
 	}
+	return tp.LoadTAPBytes(data)
+}
 
+// LoadTAPBytes loads an in-memory TAP image into the tape player. It is the
+// body of LoadTAP, split out for hosts that have no file path (the browser).
+func (tp *TapePlayer) LoadTAPBytes(data []byte) error {
 	tp.mu.Lock()
 	defer tp.mu.Unlock()
 
@@ -206,26 +214,24 @@ func (tp *TapePlayer) SaveTAP(path string) error {
 		return fmt.Errorf("no blocks to save")
 	}
 
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("create TAP: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
-	for _, data := range blocks {
-		if len(data) > 0xFFFF {
-			return fmt.Errorf("block too large for TAP format: %d bytes", len(data))
+	// Written beside the target and renamed over it, so a block that cannot be
+	// encoded does not destroy the file being replaced.
+	return atomicfile.Write(path, 0o644, func(f io.Writer) error {
+		for _, data := range blocks {
+			if len(data) > 0xFFFF {
+				return fmt.Errorf("block too large for TAP format: %d bytes", len(data))
+			}
+			var lenBuf [2]byte
+			binary.LittleEndian.PutUint16(lenBuf[:], uint16(len(data)))
+			if _, err := f.Write(lenBuf[:]); err != nil {
+				return fmt.Errorf("write TAP length: %w", err)
+			}
+			if _, err := f.Write(data); err != nil {
+				return fmt.Errorf("write TAP block: %w", err)
+			}
 		}
-		var lenBuf [2]byte
-		binary.LittleEndian.PutUint16(lenBuf[:], uint16(len(data)))
-		if _, err := f.Write(lenBuf[:]); err != nil {
-			return fmt.Errorf("write TAP length: %w", err)
-		}
-		if _, err := f.Write(data); err != nil {
-			return fmt.Errorf("write TAP block: %w", err)
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // Play starts tape playback from the current block.

@@ -199,6 +199,9 @@ func applyResetDefaults(regs *[256]byte) {
 	// (the Pi accelerator port), but a read-back faithfulness fix.
 	regs[0x98] = 0xFF
 	regs[0x99] = 0x01
+	// Internal port enables NR$82-85: all on, NR$85 reset-type bit set
+	// (zxnext.vhd:1226-1230, 5052-5058).
+	regs[0x82], regs[0x83], regs[0x84], regs[0x85] = 0xFF, 0xFF, 0xFF, 0x8F
 	// NR$C4 = INT EN 0. nextreg.txt: "soft reset = 0x81" — bit 7 expansion-bus
 	// /INT enable, bit 0 ULA interrupt enable, both default ON (bit 1 line-int
 	// off). ours previously left it $00, mis-reporting the interrupt-enable

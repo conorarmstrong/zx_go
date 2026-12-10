@@ -22,7 +22,6 @@
 // Nothing is attached to UART 1, which has the Raspberry Pi behind it on the
 // real board.
 //
-// Not modelled: the UARTs routed to the joystick ports (NR$0B I/O mode,
-// zxnext.vhd:3340-3347), which repurposes joystick pins as a serial link to an
-// external device.
+// The UARTs routed to the joystick ports (NR$0B I/O mode, zxnext.vhd:3340-3347)
+// are wired in pkg/next (uartsys.go); driving the pins as GPIO is not modelled.
 package uart

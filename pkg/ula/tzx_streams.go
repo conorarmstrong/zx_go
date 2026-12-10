@@ -18,6 +18,17 @@ import (
 // cpuHzTape is the 3.5 MHz reference the TZX timings are quoted against.
 const cpuHzTape = 3500000
 
+const (
+	// maxCSWStreamBytes caps an inflated Z-RLE CSW stream. Each stream byte
+	// becomes a four-byte pulse, so this holds the decode to a few hundred MB
+	// at worst while leaving hours of real recording untouched.
+	maxCSWStreamBytes = 32 << 20
+	// maxGeneralisedPulses caps the pulses one generalised data block may
+	// emit. A three-byte pilot entry can repeat a 255-pulse symbol 65535
+	// times, so the block's own length does not bound its output.
+	maxGeneralisedPulses = 1 << 23
+)
+
 // decodeCSW turns a TZX 0x18 payload (everything after the 4-byte block
 // length) into pulse durations in T-states.
 //
@@ -48,9 +59,12 @@ func decodeCSW(payload []byte) (pulses []uint32, pause uint16, err error) {
 			return nil, 0, fmt.Errorf("CSW Z-RLE: %w", zerr)
 		}
 		defer func() { _ = zr.Close() }()
-		inflated, rerr := io.ReadAll(zr)
+		inflated, rerr := io.ReadAll(io.LimitReader(zr, maxCSWStreamBytes+1))
 		if rerr != nil {
 			return nil, 0, fmt.Errorf("CSW Z-RLE: %w", rerr)
+		}
+		if len(inflated) > maxCSWStreamBytes {
+			return nil, 0, fmt.Errorf("CSW Z-RLE: stream inflates past %d bytes", maxCSWStreamBytes)
 		}
 		stream = inflated
 	default:
@@ -173,6 +187,9 @@ func decodeGeneralisedData(payload []byte) (pulses []uint32, pause uint16, err e
 			}
 			for r := 0; r < rep; r++ {
 				emit.symbol(alpha[sym])
+				if len(emit.durations) > maxGeneralisedPulses {
+					return nil, 0, errGeneralisedTooLong
+				}
 			}
 		}
 	}
@@ -199,11 +216,16 @@ func decodeGeneralisedData(payload []byte) (pulses []uint32, pause uint16, err e
 				return nil, 0, fmt.Errorf("generalised block: data symbol %d out of range", sym)
 			}
 			emit.symbol(alpha[sym])
+			if len(emit.durations) > maxGeneralisedPulses {
+				return nil, 0, errGeneralisedTooLong
+			}
 		}
 	}
 
 	return emit.merged(), pause, nil
 }
+
+var errGeneralisedTooLong = fmt.Errorf("generalised block: more than %d pulses", maxGeneralisedPulses)
 
 // gdSymbol is one entry of a generalised block's alphabet.
 type gdSymbol struct {

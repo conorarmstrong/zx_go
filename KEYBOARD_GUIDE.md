@@ -24,6 +24,7 @@ and saves it to your config.
 | `F11` | `BREAK` | Alternative break |
 | `F12` | `NMI` | Multiface red button (requires a Multiface enabled) |
 | `F8` | `NMI` | ZX Spectrum Next NMI Browser — same NMI line as `F12`; on ModelNext brings up the NextZXOS Browser overlay if the OS is loaded |
+| `F9` (hold) | none | Fast forward: the emulator runs as fast as the host allows, sound muted. Never reaches the Spectrum keyboard |
 
 ## Modifier keys
 

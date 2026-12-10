@@ -93,3 +93,40 @@ func TestLoadImageGeometryInference(t *testing.T) {
 		t.Error("LoadImage of a non-TRD-sized buffer should error")
 	}
 }
+
+// Real .TRD files are routinely cut short: the dump tools drop the trailing
+// zero bytes of the disk. The disk-type byte in the system sector (track 0,
+// sector 9) still names the geometry, and the missing tail is zeros, so the
+// image is the declared disk with the dump's bytes at the front.
+func TestLoadImageTruncatedDumpTakesGeometryFromDiskType(t *testing.T) {
+	data := make([]byte, 26368) // a real dump, 103 sectors long
+	data[0x8E3] = 0x16
+	data[len(data)-1] = 0xA5
+	img, err := LoadImage(data)
+	if err != nil {
+		t.Fatalf("LoadImage: %v", err)
+	}
+	if img.Cylinders != 80 || img.Sides != 2 {
+		t.Errorf("geometry %dc/%ds, want 80c/2s", img.Cylinders, img.Sides)
+	}
+	if len(img.Data) != 80*2*16*256 {
+		t.Errorf("image is %d bytes, want the full 655360", len(img.Data))
+	}
+	if img.Data[len(data)-1] != 0xA5 || img.Data[len(data)] != 0 {
+		t.Error("dump bytes not preserved at the front of the padded image")
+	}
+}
+
+// A short dump is only accepted when the disk says what it is and the dump fits
+// inside it: no disk-type byte, or a dump longer than the disk it names, is not
+// something to guess a geometry for.
+func TestLoadImageTruncatedDumpRefusals(t *testing.T) {
+	if _, err := LoadImage(make([]byte, 26368)); err == nil {
+		t.Error("a short dump with no disk-type byte was accepted")
+	}
+	tooBig := make([]byte, 200000)
+	tooBig[0x8E3] = 0x19 // 40 track SS holds 163840
+	if _, err := LoadImage(tooBig); err == nil {
+		t.Error("a dump longer than the disk it names was accepted")
+	}
+}

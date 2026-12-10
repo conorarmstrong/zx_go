@@ -265,6 +265,11 @@ type cliFlags struct {
 	// deck at startup and start it playing (the headless equivalent of the
 	// GUI "Open .tap" path). Empty = no tape mounted.
 	tape string
+
+	// open: a file named after the flags (zx_go game.tap), which the GUI
+	// opens at startup as File -> Open would. This is also how an OS "Open
+	// with" hands a file over. Empty = none.
+	open string
 }
 
 // parseCLI reads os.Args once and returns a populated cliFlags.
@@ -350,9 +355,10 @@ func parseCLI() *cliFlags {
 			zxlog.Version)
 		_, _ = fmt.Fprintf(out, "Copyright (C) 2026 Conor Armstrong.\n")
 		_, _ = fmt.Fprintf(out, "Source: https://github.com/conorarmstrong/zx_go\n")
-		_, _ = fmt.Fprintf(out, "\nUsage: %s [flags]\n", os.Args[0])
-		_, _ = fmt.Fprintf(out, "\nWith no flags, launches the Fyne GUI. Use --headless for\n")
-		_, _ = fmt.Fprintf(out, "scripted / batch / CI use; --debugger-port for interactive\n")
+		_, _ = fmt.Fprintf(out, "\nUsage: %s [flags] [file]\n", os.Args[0])
+		_, _ = fmt.Fprintf(out, "\nWith no flags, launches the Fyne GUI. A file after the flags\n")
+		_, _ = fmt.Fprintf(out, "(.tap .tzx .z80 .sna .szx .zip ...) opens as File -> Open would.\n")
+		_, _ = fmt.Fprintf(out, "Use --headless for scripted / batch / CI use; --debugger-port for interactive\n")
 		_, _ = fmt.Fprintf(out, "live debugging over telnet; --trace=... for high-throughput\n")
 		_, _ = fmt.Fprintf(out, "JSON-lines event capture.\n")
 		_, _ = fmt.Fprintf(out, "\nFlags:\n")
@@ -415,6 +421,7 @@ func parseCLI() *cliFlags {
 	f.startInSAM = *startInSAM
 	f.trdPath = *trdPath
 	f.tape = *tapePath
+	f.open = flag.Arg(0)
 	f.snapshotEvery = *snapshotEvery
 	f.snapshotPrefix = *snapshotPrefix
 	f.snapshotScreens = *snapshotScreens
@@ -573,4 +580,14 @@ func parseAddr(s string) (uint16, error) {
 		return 0, err
 	}
 	return uint16(v), nil
+}
+
+// headlessOpenError reports a file named after the flags in --headless, where
+// nothing opens it: headless runs take their media from --tape and the other
+// explicit flags.
+func headlessOpenError(open string) error {
+	if open == "" {
+		return nil
+	}
+	return fmt.Errorf("--headless does not open %q: name it with --tape or another media flag", open)
 }

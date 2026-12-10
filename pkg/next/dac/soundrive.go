@@ -15,8 +15,7 @@ package dac
 //	mono : FB→{A,D} (pentagon), B3→{B,C} (GS covox), DF→{A,D} (specdrum)
 //
 // All writes are gated by the DAC hardware enable (NR$08 bit3 → dac_hw_en).
-// This is the faithful reference; wiring it behind the live port decode (which
-// today uses a simplified fixed map in Bank) is a follow-up.
+// This is the reference the machine's Bank decodes against (Bank.SetPortGate).
 type SounDrive struct {
 	chA, chB, chC, chD byte
 
@@ -42,22 +41,33 @@ func (s *SounDrive) WritePort(port uint16, val byte) {
 	if !s.DACEnable {
 		return
 	}
-	lsb := byte(port)
+	a, b, c, d := s.route(byte(port))
+	if a {
+		s.chA = val
+	}
+	if b {
+		s.chB = val
+	}
+	if c {
+		s.chC = val
+	}
+	if d {
+		s.chD = val
+	}
+}
+
+// route reports which channels a write to the port with the given low byte
+// reaches in the enabled modes, whether or not the DAC is enabled
+// (port_dac_A..D, zxnext.vhd:2658-2664).
+func (s *SounDrive) route(lsb byte) (a, b, c, d bool) {
 	monoAD := (lsb == 0xFB && s.MonoFB) || (lsb == 0xDF && s.MonoDF) // mono_AD (2658)
 	monoBC := lsb == 0xB3 && s.MonoBC                                // mono_BC (2659)
 
-	if monoAD || (lsb == 0x1F && s.SD1) || (lsb == 0xF1 && s.SD2) || (lsb == 0x3F && s.StereoAD) {
-		s.chA = val // port_dac_A (2661)
-	}
-	if monoBC || (lsb == 0x0F && (s.SD1 || s.StereoBC)) || (lsb == 0xF3 && s.SD2) {
-		s.chB = val // port_dac_B (2662)
-	}
-	if monoBC || (lsb == 0x4F && (s.SD1 || s.StereoBC)) || (lsb == 0xF9 && s.SD2) {
-		s.chC = val // port_dac_C (2663)
-	}
-	if monoAD || (lsb == 0x5F && (s.SD1 || s.StereoAD)) || (lsb == 0xFB && s.SD2) {
-		s.chD = val // port_dac_D (2664)
-	}
+	a = monoAD || (lsb == 0x1F && s.SD1) || (lsb == 0xF1 && s.SD2) || (lsb == 0x3F && s.StereoAD) // port_dac_A (2661)
+	b = monoBC || (lsb == 0x0F && (s.SD1 || s.StereoBC)) || (lsb == 0xF3 && s.SD2)                // port_dac_B (2662)
+	c = monoBC || (lsb == 0x4F && (s.SD1 || s.StereoBC)) || (lsb == 0xF9 && s.SD2)                // port_dac_C (2663)
+	d = monoAD || (lsb == 0x5F && (s.SD1 || s.StereoAD)) || (lsb == 0xFB && s.SD2)                // port_dac_D (2664)
+	return
 }
 
 // WriteNRMono applies a NextReg "mono" audio mirror write (nr_mono_we): it sets

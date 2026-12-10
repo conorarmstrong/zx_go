@@ -3,8 +3,11 @@ package ula
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+
+	"github.com/conorarmstrong/zx_go/pkg/atomicfile"
 )
 
 // TZX version emitted by SaveTZX. 1.20 is the version most modern
@@ -41,31 +44,29 @@ func (tp *TapePlayer) SaveTZX(path string) error {
 		return fmt.Errorf("no blocks to save")
 	}
 
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("create TZX: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
-	// TZX header: "ZXTape!" + 0x1A + major + minor.
-	header := []byte{'Z', 'X', 'T', 'a', 'p', 'e', '!', 0x1A, tzxVersionMajor, tzxVersionMinor}
-	if _, err := f.Write(header); err != nil {
-		return fmt.Errorf("write TZX header: %w", err)
-	}
-
-	for i, b := range blocks {
-		if err := writeTZXBlock(f, b); err != nil {
-			return fmt.Errorf("write block %d: %w", i, err)
+	// Written beside the target and renamed over it, so a block that cannot be
+	// encoded does not destroy the file being replaced.
+	return atomicfile.Write(path, 0o644, func(f io.Writer) error {
+		// TZX header: "ZXTape!" + 0x1A + major + minor.
+		header := []byte{'Z', 'X', 'T', 'a', 'p', 'e', '!', 0x1A, tzxVersionMajor, tzxVersionMinor}
+		if _, err := f.Write(header); err != nil {
+			return fmt.Errorf("write TZX header: %w", err)
 		}
-	}
-	return nil
+
+		for i, b := range blocks {
+			if err := writeTZXBlock(f, b); err != nil {
+				return fmt.Errorf("write block %d: %w", i, err)
+			}
+		}
+		return nil
+	})
 }
 
 // writeTZXBlock emits a single tapeBlock as the appropriate TZX
 // block type. The heuristic picks 0x10 (standard speed) for any
 // block parsed as non-turbo, 0x14 (pure data) for turbo blocks
 // with no pilot, and 0x11 (turbo) otherwise.
-func writeTZXBlock(f *os.File, b tapeBlock) error {
+func writeTZXBlock(f io.Writer, b tapeBlock) error {
 	if !b.turbo {
 		// 0x10 standard-speed data block: pause(2) + length(2) + data.
 		if len(b.data) > 0xFFFF {
@@ -157,7 +158,12 @@ func (tp *TapePlayer) LoadTZX(path string) error {
 	if err != nil {
 		return fmt.Errorf("failed to read TZX file: %w", err)
 	}
+	return tp.LoadTZXBytes(data)
+}
 
+// LoadTZXBytes loads an in-memory TZX image into the tape player. It is the
+// body of LoadTZX, split out for hosts that have no file path (the browser).
+func (tp *TapePlayer) LoadTZXBytes(data []byte) error {
 	// Verify TZX header: "ZXTape!" + 0x1A
 	if len(data) < 10 {
 		return fmt.Errorf("TZX file too short")

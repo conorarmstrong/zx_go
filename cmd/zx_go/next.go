@@ -1386,8 +1386,9 @@ func wireNextSubsystems(e *emulator) error {
 	// as it walks down. See pkg/next/rasterlog.
 	//
 	// Covered: palette entry writes (the classic rainbow / raster-split
-	// effect) and Layer 2 scroll (per-line parallax). Other visual registers
-	// still latch once per frame.
+	// effect) and Layer 2 scroll (per-line parallax), plus the registers in
+	// visualJournalRegs. The ULA's own scroll (NR$26/$27) still latches once
+	// per frame: the ULA layer is drawn before the compositor walks the rows.
 	rlog := rasterlog.NewWithFrame(u.DisplayRow, u.FrameID)
 	pal.SetWriteObserver(func(w palette.PaletteWrite) {
 		// A replay or a Copper write is dropped by Record; return before
@@ -1561,6 +1562,9 @@ func wireNextSubsystems(e *emulator) error {
 	u.SetNextI2C(rtcpkg.NewBus(rtcEngine))
 	u.SetNextCopper(cop)
 	u.SetNextDAC(dacBank)
+	// The DAC ports decode under the DAC enable (NR$08 bit 3) and the mode
+	// enables (NR$84).
+	dacBank.SetPortGate(func() (bool, byte) { return disp.Raw(0x08)&0x08 != 0, disp.Raw(0x84) })
 
 	// divMMC pager was constructed above and wired through
 	// next.Wire so NextReg $0A bit 4 toggles its automap state.

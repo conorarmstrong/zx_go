@@ -33,10 +33,8 @@ const (
 //	                        textmode, bit 1 mode_512, bit 0 on_top
 //	default_attr    ($6C) — used when strip_flags=1
 //
-// Sprint N covers the path NextZXOS Browser exercises during boot:
-// 40x32 mode with strip_flags=1 (no per-tile attribute), 4bpp tile
-// definitions, no scroll, no clipping, no mirror/rotate. Extras
-// are TODO; the structure leaves room.
+// The 40x32 and 80x32 modes, per-tile attributes (palette offset, mirror,
+// rotate), text mode, scroll and the clip window are all implemented below.
 type Tilemap struct {
 	mem BankReader
 

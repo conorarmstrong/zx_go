@@ -40,6 +40,12 @@ type FDC struct {
 	writeProtect [4]bool
 	headTrack    [4]int // physical head position per drive
 
+	// Disk rotation: T-states into the current revolution, and the last count
+	// Tick was given.
+	indexPhase   uint64
+	clockNow     uint64
+	clockStarted bool
+
 	// Active Type II/III data transfer.
 	buf     []byte
 	bufPos  int
@@ -113,7 +119,40 @@ func (f *FDC) WriteSectorReg(v byte) { f.sectorReg = v }
 // clears INTRQ, matching the WD1793.
 func (f *FDC) ReadStatus() byte {
 	f.intrq = false
-	return f.statusReg
+	st := f.statusReg
+	if f.cmdType1 && f.curDisk() != nil && f.indexPhase < IndexPulseTStates {
+		st |= statusIndex
+	}
+	return st
+}
+
+// The disk turns at 300 rpm, one revolution in 200 ms, which is 700000
+// T-states at the Spectrum's 3.5 MHz, and its index hole raises the controller's
+// index input once a revolution. A real drive holds the pulse for a drive
+// dependent width; 4 ms is used here. The pulse is only ever seen as an edge
+// between two status reads, so the width does not matter to the guest as long
+// as it is longer than the gap between them.
+const (
+	IndexPeriodTStates = 700000
+	IndexPulseTStates  = 14000
+)
+
+// Tick advances the disk's rotation to the given T-state count. The count is
+// rebased every frame rather than running absolutely, so the rotation is
+// advanced by the difference and a count lower than the last one is taken as
+// time elapsed since the rebase.
+func (f *FDC) Tick(now uint64) {
+	delta := uint64(0)
+	switch {
+	case !f.clockStarted:
+		f.clockStarted = true
+	case now >= f.clockNow:
+		delta = now - f.clockNow
+	default:
+		delta = now
+	}
+	f.clockNow = now
+	f.indexPhase = (f.indexPhase + delta) % IndexPeriodTStates
 }
 
 // WriteCommand issues a command (Beta port $1F write).

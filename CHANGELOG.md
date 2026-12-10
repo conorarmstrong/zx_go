@@ -4,10 +4,39 @@ All notable changes to this project are documented here. Format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project targets [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.14.0]
+
+**Tapes start themselves, zips open, fast forward, TR-DOS disks boot, and the classic machines run in a browser and on phones.**
 
 ### Added
 
+- **Tapes start themselves.** Opening a `.tap` or `.tzx` through File → Open
+  File, drag and drop, File → Recent or the command line now resets the
+  machine and types its loading command: `LOAD ""` on the 48K, and ENTER on
+  the boot menu's tape loader on the 128K, +2, +2A, +3 and Pentagon. The keys
+  go through the keyboard matrix like a person's. File → Tapes, Disks &
+  Cartridges → Load Tape still only inserts, for the later side of a
+  multi-load game, and "Auto-Start Tapes on Open" in the same submenu turns
+  the behaviour off.
+- **Zip archives open directly.** File → Open File, drag and drop, Recent
+  and the command line accept a `.zip` and load the first file in it that
+  zx_go can open, by name, so side A comes before side B.
+- **Open a file from the command line.** `zx_go game.tzx` (after any flags)
+  opens it as File → Open would, which is also how an operating system's
+  "Open with" hands a file over. `--tape` now inserts its tape in the GUI as
+  well as in `--headless`, as its help always said.
+- **Fast forward.** Hold F9, or tick Emulator → Fast Forward, to run the
+  machine as fast as the host allows, up to 64 times real speed, with the
+  sound muted. It changes how many frames run per real frame, never what a
+  frame does.
+- **Run it in a browser.** `make web` builds a WebAssembly version of the classic
+  machines (48K, 128K, +2, +2A, +3, Pentagon) as a static site in `bin/web`;
+  `make web-serve` serves it locally. It boots from the embedded ROMs at 50 Hz
+  with sound, takes keyboard input on any layout, and loads `.sna`, `.z80`,
+  `.szx`, `.tap` and `.tzx` files chosen from disk, with the same fast tape
+  load as the desktop app. In headless Chrome it ran at 50 fps using about a
+  quarter of each frame. Classic machines only, no disks or peripherals; see
+  `docs/web.md`.
 - **108 more Next titles in the compatibility manifest.** The itch.io catalogue
   of native Next games was screened through NextZXOS itself, including the
   titles that ship as tapes, snapshots or extensionless files. The counts are
@@ -30,9 +59,68 @@ project targets [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   loader runs as before. `ZX_GO_NEXT_CORE=3.02.03` or `3.02.05` forces one.
 - **The Next screening also runs Z-machine stories** through the Browser's
   ZXZVM command, and the typist for NextZXOS can type `$`, `=` and `%`.
+- **Android and iOS builds.** `make mobile-android` builds a debug APK and
+  `make mobile-ios-sim` / `make mobile-ios` build the iOS app, from the same
+  emulator core. The touch front end has an on-screen Spectrum keyboard with
+  latching shifts, a touch joystick (Kempston, Cursor, Sinclair), a machine
+  picker (48K to Pentagon, ZX81, ZX80), loading through the platform file
+  picker and pause/reset. The Next and the SAM Coupé stay desktop-only. Not yet
+  run on a phone. See `docs/mobile.md`.
+
+### Changed
+
+- **The ULA draws a frame about three times faster.** Every screen pixel was
+  boxed into an interface on its way into the frame buffer, 49,152 heap
+  allocations and 196 KB of garbage a frame. The pixels are now written
+  straight in, so a 48K or 128K frame costs about a third of the CPU time and
+  allocates nothing, which also removes the garbage collector pauses that fed
+  audio glitches. The picture is bit-identical.
 
 ### Fixed
 
+- **TR-DOS disks now boot.** TR-DOS tells a disk from an empty drive by waiting
+  for the WD1793's index pulse to change on the Type I status register, and the
+  Beta Disk never raised one, so every `.trd` met "No disk" from the real TR-DOS
+  ROM, however good the image. The disk now turns at 300 rpm against the CPU
+  clock and puts one index pulse a revolution on status bit 1, only with a disk
+  in the drive, and the rotation is in saved states. Two real images from the
+  Super Collection (Project X, Donkey) now boot through TR-DOS and reach their
+  own menus; the Beta Disk had only been tested against hand-made disks before.
+- **The Next's DAC ports follow NextReg $08 bit 3 and $84.** Every DAC port was
+  decoded all the time, in every mode, so a write to `$1F`, `$3F` or `$DF` by a
+  program that had not enabled the DAC moved a channel. The FPGA writes a channel
+  only while NR$08 bit 3 is set and only through a mode NR$84 leaves on (mode 2
+  gives `$FB` to channel D alone; the mono A+D pair on `$FB` needs mode 2 off).
+  NR$82 to NR$85 also now read `$FF`, `$FF`, `$FF`, `$8F` out of reset (NR$84 and
+  NR$85 read 0), and a reset restores them unless NR$85 bit 7 is clear.
+- **A tilemap Y scroll written partway down the screen takes effect at that
+  row.** NR$31 was the one tilemap scroll register left out of the raster
+  journal, so a vertical split applied to the whole frame.
+- **Truncated `.trd` files load.** Dump tools drop a disk's trailing zero
+  bytes, so most `.trd` files in circulation are shorter than 640 KB and were
+  refused as "not a standard disk size": 593 of the 658 in the Super Collection.
+  A short dump is now accepted when the disk's own system sector names its
+  geometry and the dump fits inside it, and the missing tail is zeros.
+- **A failed tape save no longer destroys the file it was replacing.** Saving
+  a TAP or TZX created the target first and wrote after, so a block the format
+  cannot hold (a turbo TZX block over 64 KB saved as TAP, say) left the
+  existing file truncated. Both now write to a temporary file beside the
+  target and rename it into place only when the whole save has succeeded.
+- **A corrupt save state is refused instead of crashing a few frames later.**
+  A state naming a screen page, page-map entry or MMU bank that the machine
+  never allocated loaded without complaint and then panicked on the next
+  render, read or write. It is now rejected at load, before any of it is
+  applied.
+- **Typing at the moment of a machine switch can no longer race it.** The key
+  goroutine read the SAM and keyboard pointers without the core lock that the
+  switch holds, so a key landing mid-switch could hit a half-swapped core. A
+  focus-loss or reset could also hang on a key event the key goroutine took
+  first; the queue is now drained without blocking.
+- **A hostile TZX can no longer exhaust memory.** A Z-RLE CSW block (0x18)
+  was inflated without limit, and a generalised data block (0x19) could expand
+  a few bytes of pilot into gigabytes of pulses. The CSW stream is now capped
+  at 32 MiB and a generalised block at 8 million pulses. A block over either
+  limit is skipped with a warning, as other malformed blocks already are.
 - **The Next follows NR$03's machine timing.** It ran everything with 128K
   timing. The FPGA runs the standard personality with +3 timing and a 48K
   snapshot with 48K timing (224 T-state lines, 312 of them, the interrupt at a

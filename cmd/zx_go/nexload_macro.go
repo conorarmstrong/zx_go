@@ -328,3 +328,14 @@ func (m *nexloadMacro) releaseAll(e *emulator) {
 	}
 	m.keyOn = false
 }
+
+// cancelKeyMacroLocked drops a keystroke macro that is still typing and lifts
+// any key it holds. A macro is armed for one boot: after a reset or a snapshot
+// load its keys would land in a machine it was never meant for. The caller
+// holds coreMu.
+func (e *emulator) cancelKeyMacroLocked() {
+	if m := e.nexloadMacro; m != nil {
+		m.releaseAll(e)
+		e.nexloadMacro = nil
+	}
+}

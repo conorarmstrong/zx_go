@@ -33,6 +33,11 @@ You can also pick a machine straight from the command line:
 | `--zx81` | Sinclair ZX81 |
 | `--zx80` | Sinclair ZX80 |
 
+To open a game at launch, name it after any flags: `zx_go --pentagon game.tzx`.
+It opens exactly as File → Open File would, so a tape starts itself and a
+`.zip` is unpacked. Pointing your operating system's "Open with" at zx_go
+does the same.
+
 To run without a window (for scripting/CI), add `--headless --frames N`.
 
 ---
@@ -70,7 +75,7 @@ window** — zx_go picks the right loader from the extension.
 
 | You have | Use | Notes |
 |----------|-----|-------|
-| `.tap` / `.tzx` tape | File → Load Tape | Then `LOAD ""` (48K) or pick *Tape Loader* (128). Auto-starts most tapes. |
+| `.tap` / `.tzx` tape | File → Open File | Resets the machine and starts the tape for you. See below. |
 | `.z80` / `.szx` / `.sna` snapshot | File → Load Snapshot | Restores a frozen machine instantly. |
 | `.rom` | File → Load ROM | Replace the system ROM (advanced). |
 | `.rom` Interface 2 cartridge | File → Insert Interface 2 Cartridge | 16K ROM cartridges, 48K only. |
@@ -78,10 +83,22 @@ window** — zx_go picks the right loader from the extension.
 | `.opd` Opus disk | File → Load Opus Disk 1/2 | 48K only. Type `RUN` to boot the disk, or `CAT 1` to list it. See below. |
 | `.dsk` / `.mgt` disk | File → Load Disk / DISCiPLE Disk | See [§6 Peripherals](#6-peripherals-disks-printers-mice). |
 | `.p` / `.o` (ZX81/ZX80) | File → Open File | Loads and runs the program. |
+| `.zip` archive | File → Open File | Opens the first file inside it that zx_go can open, by name, so side A before side B. |
 
 **Recent files** (File → Recent) keeps your last-opened items one click away.
 
 ### Tapes in detail
+
+**Opening a tape starts it.** File → Open File, dragging the tape onto the
+window, File → Recent and the command line all reset the machine and type its
+loading command for you: `LOAD ""` and ENTER on the 48K, or ENTER on the boot
+menu's *Tape Loader* on the 128K, +2, +2A, +3 and Pentagon. The keys go in
+through the keyboard, as yours would; wait a moment and the game loads.
+
+**Loading side B of a multi-load game** must not reset the machine, so use
+File → Tapes, Disks & Cartridges → **Load Tape (TAP/TZX)**, which only
+inserts the tape. To turn autostart off altogether, untick **Auto-Start
+Tapes on Open** in the same submenu.
 
 zx_go does proper **tape emulation** (the signal is decoded by the ROM loader,
 not faked), so loaders with custom timing work. You can:
@@ -131,6 +148,8 @@ TR-DOS is the disk system used on the Pentagon and other 128K clones. Pick a
 are enabled automatically. To use the disk, enter TR-DOS from BASIC with
 `RANDOMIZE USR 15616` (or via the 128 menu), then the usual `CAT`, `LOAD "name"`,
 `RUN`, etc. You can also mount a disk at launch with `--trd path.trd`.
+Images with their trailing zero bytes trimmed, as most `.trd` files are, load
+too; they are padded back to the disk size named in the image.
 
 ### Loading a tape at launch (including headless)
 
@@ -303,6 +322,9 @@ on `P` on the ZX81. Details and the per-machine keymap:
 
 - **Emulator → Reboot** — cold-restart the current machine.
 - **Emulator → Pause/Resume**.
+- **Emulator → Fast Forward**, or hold **F9**: run as fast as your computer
+  allows, up to 64 times real speed, with the sound muted. Handy for long
+  intros and loading screens. It waits while a tape autostart is typing.
 - **Emulator → Enter Poke…** — apply a POKE (cheats, patches).
 - **Emulator → Debugger** — opens the built-in debugger (breakpoints, memory,
   registers, time-travel, and much more — see [DEBUGGER.md](../DEBUGGER.md)).
@@ -320,6 +342,7 @@ on `P` on the ZX81. Details and the per-machine keymap:
 |-----|--------|
 | **F2** | Quick save state |
 | **F4** | Quick load state |
+| **F9** (hold) | Fast forward |
 | **F12** | Trigger NMI (Multiface freezer); on the Next, the M1 button |
 | **F8** | Next only: the DRIVE button (divMMC NMI) |
 | **Esc** | Exit full screen |
@@ -330,8 +353,9 @@ on `P` on the ZX81. Details and the per-machine keymap:
 
 ## 13. Troubleshooting
 
-- **A game won't load from tape** — make sure the tape isn't stopped (File →
-  Stop Tape toggles), and on 128K choose *Tape Loader* from the boot menu.
+- **A game won't load from tape**: open it with File → Open File so it
+  starts itself; if you inserted it with Load Tape, type `LOAD ""` on the 48K
+  or choose *Tape Loader* from the 128 boot menu.
   Protected titles may need the Speedlock Workaround.
 - **No sound** — check you didn't launch with `--no-sound`; for SpecDrum/Covox
   titles, enable the matching peripheral.

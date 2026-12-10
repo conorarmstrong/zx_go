@@ -40,8 +40,12 @@ func (e *emulator) ensureBeta() (*betadisk.Interface, error) {
 	e.mem.EnableBeta(rom)
 	bd := betadisk.NewInterface()
 	e.ula.SetBetaDisk(bd)
-	// Drive the $3Dxx in / $4000 out auto-paging from the instruction stream.
-	e.cpu.AddPreFetchHook("betadisk", func(pc uint16) { e.mem.BetaPreFetch(pc) })
+	// Drive the $3Dxx in / $4000 out auto-paging from the instruction stream,
+	// and turn the disk by the CPU's clock so its index pulse arrives.
+	e.cpu.AddPreFetchHook("betadisk", func(pc uint16) {
+		bd.FDC.Tick(e.cpu.Tstates())
+		e.mem.BetaPreFetch(pc)
+	})
 	e.betaDisk = bd
 	return bd, nil
 }

@@ -50,6 +50,11 @@ func TestNewDispatcherDefaults(t *testing.T) {
 		0x0B: 0x01, // joystick I/O mode bit 0 (zxnext.vhd:4941)
 		0x98: 0xFF, // Pi GPIO output (zxnext.vhd:5070 nr_98_pi_gpio_o <= X"FF")
 		0x99: 0x01, // Pi GPIO output (zxnext.vhd:5071 nr_99_pi_gpio_o <= X"01")
+		// Internal port enables (zxnext.vhd:1226-1230).
+		0x82: 0xFF,
+		0x83: 0xFF,
+		0x84: 0xFF,
+		0x85: 0x8F,
 		0xB8: 0x83,
 		0xBB: 0xCD,
 		// NR$C4 = INT EN 0. nextreg.txt documents "soft reset = 0x81"
@@ -312,6 +317,11 @@ func TestResetRestoresDefaults(t *testing.T) {
 		0x0B: 0x01, // joystick I/O mode bit 0 (zxnext.vhd:4941)
 		0x98: 0xFF, // Pi GPIO output (zxnext.vhd:5070)
 		0x99: 0x01, // Pi GPIO output (zxnext.vhd:5071)
+		// Internal port enables (zxnext.vhd:1226-1230).
+		0x82: 0xFF,
+		0x83: 0xFF,
+		0x84: 0xFF,
+		0x85: 0x8F,
 		0xB8: 0x83,
 		0xBB: 0xCD,
 		0xC4: 0x81,        // INT EN 0 — nextreg.txt soft reset = 0x81
@@ -432,5 +442,18 @@ func TestUserRegister0IsFFAtPowerOnAndSurvivesReset(t *testing.T) {
 	d.Reset()
 	if got := d.ReadReg(0x7F); got != 0x5A {
 		t.Errorf("NR$7F after reset = %#02x, want 0x5A kept", got)
+	}
+}
+
+// NR$82-85 come out of reset with every internal port enabled, and NR$85's
+// reset-type bit set: the signals' declarations (zxnext.vhd:1226-1230) and the
+// reset block (:5052-5058). A guest reading NR$84 to change one bit of it must
+// see $FF, not the zero an unseeded register gives.
+func TestInternalPortEnablesDefaultToAllOn(t *testing.T) {
+	d := New()
+	for reg, want := range map[byte]byte{0x82: 0xFF, 0x83: 0xFF, 0x84: 0xFF, 0x85: 0x8F} {
+		if got := d.ReadReg(reg); got != want {
+			t.Errorf("NR$%02X at power-on = %#02x, want %#02x", reg, got, want)
+		}
 	}
 }

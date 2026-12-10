@@ -34,6 +34,10 @@ type fdcState struct {
 
 	HeadTrack [4]int
 
+	IndexPhase   uint64
+	ClockNow     uint64
+	ClockStarted bool
+
 	Buf     []byte
 	BufPos  int
 	Writing bool
@@ -73,23 +77,26 @@ func (it *Interface) SaveState() []byte {
 	s := betaState{
 		SysReg: it.sysReg,
 		FDC: fdcState{
-			StatusReg:   f.statusReg,
-			TrackReg:    f.trackReg,
-			SectorReg:   f.sectorReg,
-			DataReg:     f.dataReg,
-			CmdType1:    f.cmdType1,
-			Side:        f.side,
-			Drive:       f.drive,
-			Intrq:       f.intrq,
-			LastStepDir: f.lastStepDir,
-			HeadTrack:   f.headTrack,
-			Buf:         f.buf,
-			BufPos:      f.bufPos,
-			Writing:     f.writing,
-			WriteDrive:  f.wrDrive,
-			WriteCyl:    f.wrCyl,
-			WriteSide:   f.wrSide,
-			WriteSec:    f.wrSec,
+			StatusReg:    f.statusReg,
+			TrackReg:     f.trackReg,
+			SectorReg:    f.sectorReg,
+			DataReg:      f.dataReg,
+			CmdType1:     f.cmdType1,
+			Side:         f.side,
+			Drive:        f.drive,
+			Intrq:        f.intrq,
+			LastStepDir:  f.lastStepDir,
+			HeadTrack:    f.headTrack,
+			IndexPhase:   f.indexPhase,
+			ClockNow:     f.clockNow,
+			ClockStarted: f.clockStarted,
+			Buf:          f.buf,
+			BufPos:       f.bufPos,
+			Writing:      f.writing,
+			WriteDrive:   f.wrDrive,
+			WriteCyl:     f.wrCyl,
+			WriteSide:    f.wrSide,
+			WriteSec:     f.wrSec,
 		},
 	}
 	return encodeBetaState(s)
@@ -117,6 +124,9 @@ func (it *Interface) LoadState(b []byte) error {
 	f.intrq = s.FDC.Intrq
 	f.lastStepDir = s.FDC.LastStepDir
 	f.headTrack = s.FDC.HeadTrack
+	f.indexPhase = s.FDC.IndexPhase
+	f.clockNow = s.FDC.ClockNow
+	f.clockStarted = s.FDC.ClockStarted
 	f.buf = s.FDC.Buf
 	f.bufPos = s.FDC.BufPos
 	f.writing = s.FDC.Writing

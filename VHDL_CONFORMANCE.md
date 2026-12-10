@@ -64,6 +64,8 @@ Every `nr_XX_* <= value` in the reset process. Read-back byte composed per the
 | $6E tilemap base | **$2C** | **$2C** | ✅ | FIXED this session (was $00) — zxnext.vhd:5042 |
 | $6F tilemap tiles | **$0C** | **$0C** | ✅ | FIXED this session (was $00) — zxnext.vhd:5045 |
 | $68 ula control | reset ula_en=1; read bit7 = ¬ula_en = 0 | $00 | ✅ | NOT a gap (earlier misread): zxnext.vhd:5026/5445 invert bit7 on write (nr_68_ula_en ⇐ ¬wr(7)), so the reset read-back is $00 |
+| $82-$85 port enables | $FF,$FF,$FF,$8F; reset restores unless NR$85 b7 clear | $FF,$FF,$FF,$8F | ✅ | zxnext.vhd:1226-1230, 5052-5058; `TestInternalPortEnablesDefaultToAllOn`, `TestSoftResetRestoresInternalPortEnables` |
+| DAC ports (NR$08 b3, NR$84) | port_dac_A..D under the mode bits and dac_hw_en | `Bank.SetPortGate` | ✅ | zxnext.vhd:2429-2435, 2658-2664, 2775-2778; `pkg/next/dac/gate_test.go`, `TestNextDACPortsFollowNR08AndNR84` |
 | $98 pi gpio o | $FF | $FF | ✅ | zxnext.vhd:5070 — FIXED (reset default) |
 | $99 pi gpio o | $01 | $01 | ✅ | zxnext.vhd:5071 — FIXED |
 | $A9 esp gpio0 | 1 | $00 | ⚠️ | composed; nrdiff showed ours $02 — verify read |
@@ -119,8 +121,8 @@ pinned against a golden captured from the real `uart.vhd` (`TestBlockMatchesFPGA
 `uartsys.go` is killed). Two dead paths in the VHDL are reproduced and untested because they cannot be
 reached: `o_err_break` (`rx_shift` is forced to ones whenever `state_next` is `S_ERROR`, so
 it is never zero in `S_ERROR`) and `o_full_almost` (the comparison against `to_unsigned(-1)`
-never matches, so it equals `o_full`). Not modelled: the UARTs routed to the joystick ports
-(NR$0B I/O mode, vhd 3340-3347).
+never matches, so it equals `o_full`). The UARTs routed to the joystick ports (NR$0B I/O
+mode, vhd 3340-3347) are wired (`uartsys.go`); driving those pins as GPIO is not modelled.
 
 ## Axis 5 — Interrupts / timing  (zxula_timing.vhd + zxnext.vhd 2014-2033)
 Tests: `pkg/z80/int_timing_test.go` (narrow pulse, DI-across-pulse, speed-scaled

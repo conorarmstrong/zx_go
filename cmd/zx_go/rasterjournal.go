@@ -25,7 +25,8 @@ var visualJournalRegs = []byte{
 	0x14, // global transparency colour
 	0x15, // layer priority / sprite enables
 	0x2F, // tilemap X offset, high bits
-	0x30, // tilemap Y offset
+	0x30, // tilemap X offset, low byte
+	0x31, // tilemap Y offset (tilemap.vhd:326 adds it to the live row)
 	0x4A, // fallback colour
 	0x4C, // tilemap transparency index
 	0x6E, // tilemap base address
