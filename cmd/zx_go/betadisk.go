@@ -82,7 +82,24 @@ func (e *emulator) mountTRD(drive int, path string) error {
 		return err
 	}
 	bd.FDC.Mount(drive, img)
+	if drive == 0 {
+		e.bootTRDOS()
+	}
 	return nil
+}
+
+// bootTRDOS resets the machine into TR-DOS, as a reset does with the Beta's
+// boot switch on: 48 BASIC selected and the TR-DOS ROM paged over $0000. The
+// ROM pages itself out on its first fetch above $3FFF and back in through the
+// $3Dxx entry, so 48 BASIC must be the selected ROM for its calls to land.
+func (e *emulator) bootTRDOS() {
+	e.reboot()
+	if e.model != roms.Model48K {
+		p7, _, _ := e.mem.GetPortState()
+		e.mem.PageMemory(p7 | 0x10)
+	}
+	e.mem.SetBetaActive(true)
+	e.cpu.PC = 0
 }
 
 // ejectTRD removes the disk in the given Beta drive.

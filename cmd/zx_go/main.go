@@ -742,9 +742,12 @@ func loadTRDDisk(emu *emulator, w fyne.Window, drive int) {
 			driveName = "B"
 		}
 		slog.Info("disk inserted", "interface", "TR-DOS", "drive", driveName, "path", path)
+		hint := "The machine has reset into TR-DOS."
+		if drive != 0 {
+			hint = "From TR-DOS, select it with: B:"
+		}
 		dialog.ShowInformation("TR-DOS Disk Loaded",
-			"Inserted "+filepath.Base(path)+" into TR-DOS drive "+driveName+".\n"+
-				"From BASIC, enter TR-DOS with: RANDOMIZE USR 15616  (or the 128 menu).", w)
+			"Inserted "+filepath.Base(path)+" into TR-DOS drive "+driveName+".\n"+hint, w)
 	}, w)
 	fd.SetFilter(storage.NewExtensionFileFilter([]string{".trd"}))
 	showFileDialog(fd, w)

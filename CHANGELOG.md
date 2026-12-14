@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project targets [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.14.1]
+
+**A TR-DOS disk boots itself when it goes into drive A.**
+
+### Changed
+
+- **Inserting a disk in TR-DOS drive A boots it.** The machine resets into
+  TR-DOS, as it does with the Beta interface's boot switch on: 48 BASIC is
+  selected and the TR-DOS ROM is paged over $0000. A disk with a `boot`
+  program runs it with no keys pressed, so Project X now reaches its own menu
+  straight from `--pentagon --trd`. The Pentagon used to stop at its 128 menu
+  and the 48K and 128K at BASIC, leaving the user to enter TR-DOS by hand.
+  A disk in drive B is only inserted. Suggested by pull request #13.
+
 ## [v1.14.0]
 
 **Tapes start themselves, zips open, fast forward, TR-DOS disks boot, and the classic machines run in a browser and on phones.**

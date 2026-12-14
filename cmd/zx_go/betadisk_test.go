@@ -141,3 +141,56 @@ func TestBlankTRDSize(t *testing.T) {
 		t.Errorf("blank TRD not a valid image: %v", err)
 	}
 }
+
+// Inserting a disk in drive A of a 128K-class machine boots it into TR-DOS, as
+// the Beta's boot switch does on a reset: the machine resets with 48 BASIC
+// selected and the TR-DOS ROM paged over $0000. TR-DOS then sits in its
+// command loop, paging itself in and out through the $3Dxx entry. Without the
+// boot the Pentagon stays in its 128 menu and the TR-DOS ROM never pages in.
+func TestMountTRDBootsTRDOS(t *testing.T) {
+	for _, model := range []roms.SpectrumModel{roms.ModelPentagon, roms.Model128K, roms.Model48K} {
+		emu, err := newEmulator(model)
+		if err != nil {
+			t.Fatalf("newEmulator(%v): %v", model, err)
+		}
+		for i := 0; i < 50; i++ {
+			emu.cpu.ExecuteFrame(frameTStatesForModel(model))
+		}
+		if err := emu.mountTRD(0, blankTRD(t)); err != nil {
+			t.Fatalf("mountTRD: %v", err)
+		}
+		if !emu.mem.IsBetaActive() || emu.cpu.PC != 0 {
+			t.Errorf("%v: after mount beta active=%v PC=%04X, want TR-DOS paged at PC 0000",
+				model, emu.mem.IsBetaActive(), emu.cpu.PC)
+		}
+		pageIns, wasActive := 0, emu.mem.IsBetaActive()
+		emu.cpu.AddPreFetchHook("test-boot", func(uint16) {
+			now := emu.mem.IsBetaActive()
+			if now && !wasActive {
+				pageIns++
+			}
+			wasActive = now
+		})
+		for i := 0; i < 300; i++ {
+			emu.cpu.ExecuteFrame(frameTStatesForModel(model))
+		}
+		if pageIns == 0 {
+			t.Errorf("%v: TR-DOS never paged back in through $3Dxx after boot", model)
+		}
+	}
+}
+
+// A disk in drive B is just inserted: only drive A boots.
+func TestMountTRDDriveBDoesNotBoot(t *testing.T) {
+	emu, err := newEmulator(roms.ModelPentagon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emu.cpu.PC = 0x1234
+	if err := emu.mountTRD(1, blankTRD(t)); err != nil {
+		t.Fatal(err)
+	}
+	if emu.cpu.PC != 0x1234 || emu.mem.IsBetaActive() {
+		t.Errorf("drive B mount rebooted: PC=%04X beta active=%v", emu.cpu.PC, emu.mem.IsBetaActive())
+	}
+}
