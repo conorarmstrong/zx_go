@@ -34,6 +34,8 @@ type Image struct {
 	Data      []byte
 	Cylinders int
 	Sides     int
+
+	modified bool // the guest has written to it since it was loaded or saved
 }
 
 // NewImage returns a zero-filled image of the given geometry.
@@ -134,5 +136,16 @@ func (img *Image) WriteSector(cylinder, side, sector int, buf []byte) error {
 		return err
 	}
 	copy(img.Data[off:off+SectorSize], buf)
+	img.modified = true
 	return nil
 }
+
+// Modified reports whether the guest has written to the image since it was
+// loaded or last saved.
+func (img *Image) Modified() bool { return img.modified }
+
+// MarkSaved records that the image's contents have been written out.
+func (img *Image) MarkSaved() { img.modified = false }
+
+// Bytes returns a copy of the whole image, ready to write to a .trd file.
+func (img *Image) Bytes() []byte { return append([]byte(nil), img.Data...) }

@@ -269,6 +269,24 @@ func NewWithBreakpoints(cpu *z80.CPU, mem Memory, app fyne.App, bps *BreakpointS
 	return d
 }
 
+// SetMachine points the debugger at another CPU and memory, for a machine
+// switch that replaced them. It shows no Spectrum Next state until
+// SetNextProvider is called again.
+func (d *Debugger) SetMachine(cpu *z80.CPU, mem Memory) {
+	d.mu.Lock()
+	d.cpu, d.mem = cpu, mem
+	d.rev = nil // a recorded instant of the old machine
+	if d.backtrace != nil {
+		d.backtrace.source = cpuStackSource{cpu: cpu}
+	}
+	if d.pageMap != nil {
+		d.pageMap.mem = mem
+	}
+	d.mu.Unlock()
+	d.SetNextProvider(nil)
+	d.SetNextRegAccessor(nil)
+}
+
 func (d *Debugger) SetCallbacks(onPause func(), onStep func(), onRun func(), isPaused func() bool) {
 	d.onPause = onPause
 	d.onStep = onStep

@@ -3,6 +3,7 @@ package plus3fdc
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 
@@ -19,7 +20,21 @@ func (d *Disk) SaveDSK(path string) error {
 	if err != nil {
 		return fmt.Errorf("serialise DSK: %w", err)
 	}
-	err = atomicfile.Write(path, 0o644, func(w io.Writer) error {
+	return d.writeImage(path, data)
+}
+
+// SaveMGT writes the disk to a headerless MGT file. See SerializeMGT.
+func (d *Disk) SaveMGT(path string) error {
+	data, err := d.SerializeMGT()
+	if err != nil {
+		return err
+	}
+	return d.writeImage(path, data)
+}
+
+// writeImage writes a serialised image and marks the disk saved.
+func (d *Disk) writeImage(path string, data []byte) error {
+	err := atomicfile.Write(path, 0o644, func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
 	})
@@ -28,6 +43,53 @@ func (d *Disk) SaveDSK(path string) error {
 	}
 	return err
 }
+
+// SerializeMGT returns the disk as a headerless MGT image: every sector in
+// order, side-alternating. The format records no geometry, only a file size, so
+// a disk that would not read back as itself is refused.
+func (d *Disk) SerializeMGT() ([]byte, error) {
+	perTrack, size := 0, 0
+	var out []byte
+	for c := 0; c < d.Cylinders; c++ {
+		for h := 0; h < d.Sides; h++ {
+			t := d.Track(h, c)
+			var ids []sectorOut
+			if t != nil {
+				var err error
+				if ids, err = extractTrackSectors(t); err != nil {
+					return nil, fmt.Errorf("track c=%d h=%d: %w", c, h, err)
+				}
+			}
+			if perTrack == 0 && len(ids) > 0 {
+				perTrack, size = len(ids), len(ids[0].data)
+			}
+			if len(ids) == 0 || len(ids) != perTrack {
+				return nil, errNotMGT
+			}
+			byID := make(map[byte][]byte, perTrack)
+			for _, s := range ids {
+				if s.st1 != 0 || s.st2 != 0 {
+					return nil, errNotMGT // it cannot record a damaged or deleted sector
+				}
+				byID[s.r] = s.data
+			}
+			for r := 1; r <= perTrack; r++ {
+				data := byID[byte(r)]
+				if len(data) != size || size == 0 {
+					return nil, errNotMGT
+				}
+				out = append(out, data...)
+			}
+		}
+	}
+	sides, cyls, sectors, seclen, err := guessMGTGeometry(len(out))
+	if err != nil || sides != d.Sides || cyls != d.Cylinders || sectors != perTrack || seclen != size {
+		return nil, errNotMGT
+	}
+	return out, nil
+}
+
+var errNotMGT = errors.New("this disk's layout does not fit an .mgt file: save it as .dsk")
 
 // SerializeDSK returns the EDSK bytes for this disk. Each track's
 // sectors are walked from the byte stream, CRCs are recomputed to

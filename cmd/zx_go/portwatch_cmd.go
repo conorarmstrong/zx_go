@@ -90,6 +90,12 @@ func (s *portWatchSet) add(spec portWatchSpec) {
 	s.mu.Unlock()
 }
 
+func (s *portWatchSet) empty() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.watches) == 0
+}
+
 func (s *portWatchSet) clear() {
 	s.mu.Lock()
 	s.watches = nil

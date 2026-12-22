@@ -42,6 +42,22 @@ func (e *emulator) adoptCore(fresh *emulator) {
 	if e.ula != nil {
 		e.ula.KempstonEnabled = e.joystickType == JoystickKempston
 	}
+	e.reattachDebugTools()
+}
+
+// reattachDebugTools moves everything the debuggers have armed onto the core
+// adoptCore just fitted. Their hooks sit on one CPU, memory and ULA, so left
+// alone they stay listed and never fire again.
+func (e *emulator) reattachDebugTools() {
+	e.rdbg.attachCPU()
+	e.rdbg.rearm()
+	if e.timeTravel != nil {
+		e.timeTravel.restart()
+		e.cpu.AddPreFetchHook("debug-time-travel", e.timeTravel.Step)
+	}
+	for _, rebind := range e.visualDebuggers {
+		rebind()
+	}
 }
 
 // refitClassicInterfaces brings the classic edge-connector interfaces into
@@ -169,22 +185,33 @@ func rzxModel(file *rzx.File, current roms.SpectrumModel) roms.SpectrumModel {
 func (e *emulator) unsavedMedia() []string {
 	e.coreMu.Lock()
 	defer e.coreMu.Unlock()
-	return append(e.unsaved48KMedia(), e.unsavedPlus3Disks()...)
+	out := append(e.unsaved48KMedia(), e.unsavedPlus3Disks()...)
+	for _, kind := range []mediaKind{mediaTRDOS, mediaDisciple, mediaSAM} {
+		out = append(out, e.unsavedDisks(kind)...)
+	}
+	return out
 }
 
 // unsavedOnSwitch is the part of unsavedMedia a switch to model would discard.
 // Crossing to or from a machine with no Spectrum ULA rebuilds the core and
-// loses everything; between Spectrums only the 48K-only interfaces go.
+// loses everything; between Spectrums only the interfaces model cannot take go.
 func (e *emulator) unsavedOnSwitch(model roms.SpectrumModel) []string {
 	if e.ula == nil || isZX8x(model) || model == roms.ModelSAM {
 		return e.unsavedMedia()
 	}
 	e.coreMu.Lock()
 	defer e.coreMu.Unlock()
+	var out []string
 	if model != roms.Model48K {
-		return e.unsaved48KMedia()
+		out = e.unsaved48KMedia()
 	}
-	return nil
+	if !betaSupportedOn(model) {
+		out = append(out, e.unsavedDisks(mediaTRDOS)...)
+	}
+	if model == roms.ModelNext {
+		out = append(out, e.unsavedDisks(mediaDisciple)...)
+	}
+	return out
 }
 
 func (e *emulator) unsaved48KMedia() []string {

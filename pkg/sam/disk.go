@@ -3,6 +3,7 @@ package sam
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"github.com/conorarmstrong/zx_go/pkg/plus3fdc"
 )
@@ -18,6 +19,7 @@ type Disk struct {
 	sectorSize      int
 	headMajor       bool // SAD lays tracks out head-major; MGT is cylinder-major
 	writeProtect    bool
+	modified        bool // the guest has written to it since it was loaded or saved
 }
 
 const (
@@ -31,6 +33,7 @@ const (
 	sadSignature   = "Aley's disk backup"
 	sadHeaderLen   = 22 // 18-byte signature + heads + cyls + sectors + size/64
 	sadSizeDivisor = 64
+	sadMaxCyls     = 83
 )
 
 // Geometry reports the disk's cylinders, heads, sectors-per-track and sector
@@ -88,7 +91,54 @@ func (d *Disk) WriteSector(cyl, head, sector int, buf []byte) bool {
 		return false
 	}
 	copy(d.data[off:off+d.sectorSize], buf)
+	d.modified = true
 	return true
+}
+
+// Modified reports whether the guest has written to the disk since it was
+// loaded or last saved.
+func (d *Disk) Modified() bool { return d.modified }
+
+// MarkSaved records that the disk's contents have been written out.
+func (d *Disk) MarkSaved() { d.modified = false }
+
+// FitsMGT reports whether the disk has one of the two shapes an MGT file,
+// which has no header to describe itself, can hold.
+func (d *Disk) FitsMGT() bool {
+	return d.cyls == mgtCyls && d.heads == mgtHeads && d.sectorSize == mgtSectorSize &&
+		(d.sectorsPerTrack == mgt800KSectors || d.sectorsPerTrack == mgt720KSectors)
+}
+
+// Serialize returns the disk as a file of the given kind: ".sad", which records
+// any geometry, or an MGT.
+func (d *Disk) Serialize(ext string) ([]byte, error) {
+	out := *d
+	var file []byte
+	if strings.EqualFold(ext, ".sad") {
+		if d.cyls > sadMaxCyls {
+			return nil, fmt.Errorf("sam: a .sad file holds %d cylinders and this disk has %d", sadMaxCyls, d.cyls)
+		}
+		out.headMajor = true
+		file = append([]byte(sadSignature), byte(d.heads), byte(d.cyls),
+			byte(d.sectorsPerTrack), byte(d.sectorSize/sadSizeDivisor))
+	} else {
+		if !d.FitsMGT() {
+			return nil, fmt.Errorf("sam: this disk's layout does not fit an .mgt file: save it as .sad")
+		}
+		out.headMajor = false
+	}
+	out.data = make([]byte, d.cyls*d.heads*d.sectorsPerTrack*d.sectorSize)
+	for c := 0; c < d.cyls; c++ {
+		for h := 0; h < d.heads; h++ {
+			for s := 1; s <= d.sectorsPerTrack; s++ {
+				if from, ok := d.offset(c, h, s); ok {
+					to, _ := out.offset(c, h, s)
+					copy(out.data[to:to+d.sectorSize], d.data[from:])
+				}
+			}
+		}
+	}
+	return append(file, out.data...), nil
 }
 
 // LoadDisk parses a SAM disk image.
@@ -146,7 +196,7 @@ func loadSAD(data []byte) (*Disk, error) {
 	cyls := int(data[19])
 	sectors := int(data[20])
 	sectorSize := int(data[21]) * sadSizeDivisor
-	if heads < 1 || heads > 2 || cyls < 1 || cyls > 83 || sectors < 1 || sectorSize < 128 {
+	if heads < 1 || heads > 2 || cyls < 1 || cyls > sadMaxCyls || sectors < 1 || sectorSize < 128 {
 		return nil, fmt.Errorf("sam: invalid SAD geometry %dx%dx%d size %d", cyls, heads, sectors, sectorSize)
 	}
 	d := &Disk{

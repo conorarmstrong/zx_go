@@ -134,7 +134,7 @@ Saving from BASIC writes into the mounted image, not straight back to the
 saved, use **File → Save Opus Disk 1 As...**. Ejecting a disk with unsaved
 changes asks first, and so does anything else that would discard them:
 replacing the disk, switching machine, or closing the window. The same goes for
-+3 disks and Microdrive cartridges.
++3, TR-DOS, DISCiPLE and SAM disks and Microdrive cartridges.
 
 To format, use `FORMAT 1;"name"` (FORMAT is extended mode, SYMBOL SHIFT + 0).
 The ROM asks `Destroy "..."?` first — press Y. A full 40-track format takes a
@@ -152,6 +152,8 @@ are enabled automatically. To use the disk, enter TR-DOS from BASIC with
 `RUN`, etc. You can also mount a disk at launch with `--trd path.trd`.
 Images with their trailing zero bytes trimmed, as most `.trd` files are, load
 too; they are padded back to the disk size named in the image.
+
+To keep what you saved to a disk, use **File → Save TR-DOS Disk A As...**.
 
 ### Loading a tape at launch (including headless)
 
@@ -249,7 +251,8 @@ Peripherals are enabled from the **Peripherals** menu and then driven from
 - **Interface 1 + Microdrives** — enable Interface 1, then File → Microdrives
   to insert/save cartridges, eject, and toggle write-protect (per drive).
 - **DISCiPLE / +D / disk drives** — enable, then File → Load Disk / DISCiPLE
-  Disk, with Save Disk (DSK), Eject, and per-drive Write Protect.
+  Disk, with Save Disk (DSK), Eject, and per-drive Write Protect. DISCiPLE
+  disks have their own Save and Eject items; they save as `.mgt` or `.dsk`.
 
   `.dsk` images load, including the EXTENDED variant, disks whose tracks pack
   more sectors than the nominal gap layout allows, and copy-protected titles

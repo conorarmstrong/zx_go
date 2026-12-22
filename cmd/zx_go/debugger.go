@@ -577,6 +577,53 @@ func (d *remoteDebugger) attachCPU() {
 	}
 }
 
+// holdCommands keeps telnet commands out until the returned function is called,
+// so none plants a hook while a machine switch is moving them. Commands take
+// coreMu while they run, so call this before taking it.
+func (d *remoteDebugger) holdCommands() (release func()) {
+	if d == nil {
+		return func() {}
+	}
+	d.mu.Lock()
+	return d.mu.Unlock
+}
+
+// rearm puts the memory, port, provenance and crash-detector hooks back on the
+// emulator's current core after a machine switch replaced it. Each is planted
+// once per core, so the flags recording that are cleared first; a tool with
+// nothing armed is left to its command. The caller holds coreMu.
+func (d *remoteDebugger) rearm() {
+	if d == nil {
+		return
+	}
+	d.memWatchInstalled, d.readWatchInstalled = false, false
+	d.portWatchInstalled = false
+	d.traceWrites.installed = false
+	d.provenance.installed, d.provenance.physInstalled = false, false
+	if memWatchPtr.Load() != nil {
+		d.ensureMemWatchHook()
+	}
+	if readWatchPtr.Load() != nil {
+		d.ensureReadWatchHook()
+	}
+	// A machine with no ULA has no ports to watch; the next one may.
+	if d.emu.ula != nil && !d.portWatches.empty() {
+		d.ensurePortWatchHook()
+	}
+	if d.traceWrites.spec.Load() != nil {
+		d.ensureTraceWritesHook()
+	}
+	// The recorded writers belong to the old machine.
+	clear(d.provenance.mem[:])
+	d.provenance.phys = nil
+	if d.provenance.enabled.Load() {
+		d.ensureProvenanceHook()
+	}
+	if d.crashDetect != nil {
+		d.crashDetectEnable(d.crashDetect.cfg)
+	}
+}
+
 func (d *remoteDebugger) acceptLoop() {
 	for {
 		c, err := d.listener.Accept()
@@ -598,7 +645,7 @@ func (d *remoteDebugger) currentROMBank() int {
 // not paused. Called between ExecuteFrame iterations.
 //
 // On entry into the paused state, closes pauseAckCh so any TCP
-// handlers waiting in waitForPauseAck see the signal. A fresh
+// handlers waiting in pauseAndAck see the signal. A fresh
 // pauseAckCh is installed on every transition into paused so the
 // "close" semantics give exactly one wake per pause cycle.
 func (d *remoteDebugger) WaitIfPaused() {
@@ -611,6 +658,10 @@ func (d *remoteDebugger) WaitIfPaused() {
 	// We're entering paused state. Signal anyone waiting.
 	d.signalPauseAck()
 	for d.paused.Load() {
+		// The frame loop is held here, so the title bar is kept current here.
+		if d.emu != nil {
+			d.emu.syncTitle(time.Now())
+		}
 		// Single-step: clear paused for one instruction, then re-pause.
 		// Signal stepDoneCh so the TCP handler can synchronise.
 		if d.stepping.CompareAndSwap(true, false) {
@@ -619,7 +670,7 @@ func (d *remoteDebugger) WaitIfPaused() {
 			// bulk-frame execution: the frame-boundary INT pulse
 			// fires at the right T-state, IFF1 IRQ acceptance happens
 			// at the M1 sample point, HALT can be exited on /INT.
-			d.stepCPU()
+			d.emu.stepCPU()
 			d.paused.Store(true)
 			d.signalPauseAck()
 			select {
@@ -652,12 +703,12 @@ func (d *remoteDebugger) WaitIfPaused() {
 
 // stepCPU executes one instruction. The ZX80/ZX81 generate their interrupts
 // outside the CPU, so they step through the machine.
-func (d *remoteDebugger) stepCPU() {
-	if d.emu.zx8x != nil {
-		d.emu.zx8x.Step()
+func (e *emulator) stepCPU() {
+	if e.zx8x != nil {
+		e.zx8x.Step()
 		return
 	}
-	d.emu.cpu.StepInstructionWithIRQ()
+	e.cpu.StepInstructionWithIRQ()
 }
 
 // resume lets a paused machine run. Stopped on a breakpoint, it first steps off
@@ -666,7 +717,7 @@ func (d *remoteDebugger) stepCPU() {
 func (d *remoteDebugger) resume() {
 	if d.paused.Load() && d.emu != nil {
 		if _, ok := d.bpset().Lookup(d.emu.cpu.PC); ok {
-			d.stepCPU()
+			d.emu.stepCPU()
 		}
 	}
 	d.paused.Store(false)
@@ -685,22 +736,6 @@ func (d *remoteDebugger) signalPauseAck() {
 	defer d.pauseAckMu.Unlock()
 	close(d.pauseAckCh)
 	d.pauseAckCh = make(chan struct{})
-}
-
-// waitForPauseAck blocks until the headless loop signals it has
-// entered the paused state. Returns the channel that was current
-// at call time (already-closed if the CPU was already paused).
-// Times out after 2s to avoid deadlocking a misbehaving emulator.
-func (d *remoteDebugger) waitForPauseAck() bool {
-	d.pauseAckMu.Lock()
-	ch := d.pauseAckCh
-	d.pauseAckMu.Unlock()
-	select {
-	case <-ch:
-		return true
-	case <-time.After(d.pauseAckTimeout()):
-		return false
-	}
 }
 
 // pauseAckTimeout is the configured pause-ack wait, defaulting to 2s

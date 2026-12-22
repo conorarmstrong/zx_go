@@ -37,6 +37,12 @@ func windowTitle(model roms.SpectrumModel, paused bool, status string) string {
 	return s
 }
 
+// stopped reports whether the machine is held, by the emulator's own pause or
+// by the telnet debugger's.
+func (e *emulator) stopped() bool {
+	return e.paused.Load() || (e.rdbg != nil && e.rdbg.paused.Load())
+}
+
 // syncTitle brings the title bar up to date. The frame loop calls it every
 // tick, paused or not, so a pause shows whichever way it was made: the menu,
 // the debugger or a breakpoint.
@@ -48,7 +54,7 @@ func (e *emulator) syncTitle(now time.Time) {
 	if m := e.status.Load(); m != nil && now.Before(m.until) {
 		status = m.text
 	}
-	title := windowTitle(e.currentModel(), e.paused.Load(), status)
+	title := windowTitle(e.currentModel(), e.stopped(), status)
 	if title == e.lastTitle {
 		return
 	}

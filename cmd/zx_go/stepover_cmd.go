@@ -31,21 +31,24 @@ func (d *remoteDebugger) cmdStepOver() string {
 	}
 	target := c.PC + uint16(len(lines[0].Bytes))
 	d.stepOverPC.Store(&target)
-	// Resume just like a plain `continue` — same mechanism, except
-	// BreakpointCheck will halt as soon as the one-shot fires.
-	d.paused.Store(false)
-	d.stepping.Store(false)
+	// Taken before resuming: a short subroutine can be back before the wait
+	// begins, and its acknowledgement goes to the channel current then.
+	d.pauseAckMu.Lock()
+	ack := d.pauseAckCh
+	d.pauseAckMu.Unlock()
+	// resume, not a bare unpause: it steps off a breakpoint on the CALL
+	// itself, which would otherwise stop the machine again at once.
+	d.resume()
 	select {
-	case d.resumeCh <- struct{}{}:
-	default:
-	}
-	// Wait for the next pause-ack (the one-shot fires, paused.Store
-	// is set, headless loop hits WaitIfPaused → closes pauseAckCh).
-	if !d.waitForPauseAck() {
+	case <-ack:
+	case <-time.After(d.pauseAckTimeout()):
 		// Step-over didn't complete in time; clear the pending bp so
 		// it doesn't fire later out of context.
 		d.stepOverPC.Store(nil)
 		return "ERR step-over timed out"
+	}
+	if d.stepOverPC.Swap(nil) != nil {
+		return fmt.Sprintf("OK stopped at $%04X before returning to $%04X", c.PC, target)
 	}
 	return fmt.Sprintf("OK stepped over to $%04X", target)
 }

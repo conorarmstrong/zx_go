@@ -60,6 +60,7 @@ func NewWD1772() *WD1772 { return &WD1772{lastDir: 1} }
 // InsertDisk loads a disk; Eject removes it.
 func (f *WD1772) InsertDisk(d *Disk) { f.disk = d }
 func (f *WD1772) Eject()             { f.disk = nil }
+func (f *WD1772) Disk() *Disk        { return f.disk }
 func (f *WD1772) HasDisk() bool      { return f.disk != nil }
 
 // SetSide selects the head (0/1) — driven from the SAM port address bit 2.

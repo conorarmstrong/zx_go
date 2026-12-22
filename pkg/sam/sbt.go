@@ -109,6 +109,7 @@ func LoadSBT(content []byte, name string) (*Disk, error) {
 	if !d.WriteSector(0, 0, 1, sbtDirectorySector(header, name, len(content))) {
 		return nil, fmt.Errorf("sam: writing the directory sector")
 	}
+	d.MarkSaved() // the SBT file holds all of it
 	return d, nil
 }
 

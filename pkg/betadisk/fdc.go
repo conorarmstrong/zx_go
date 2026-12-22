@@ -81,6 +81,14 @@ func (f *FDC) Mount(drive int, img *Image) {
 	f.disks[drive] = img
 }
 
+// Disk returns the image in a drive (0..3), or nil if it is empty.
+func (f *FDC) Disk(drive int) *Image {
+	if drive < 0 || drive > 3 {
+		return nil
+	}
+	return f.disks[drive]
+}
+
 // SetWriteProtect marks a drive's disk read-only.
 func (f *FDC) SetWriteProtect(drive int, wp bool) {
 	if drive < 0 || drive > 3 {

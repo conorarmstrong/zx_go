@@ -654,21 +654,7 @@ func (d *Disciple) commitWriteSector() {
 	if tr == nil {
 		return
 	}
-	pos := 0
-	for {
-		_, _, r, _, idEnd, ok := tr.IdAt(pos)
-		if !ok {
-			break
-		}
-		if r == d.sectorReg {
-			ds, _, dok := tr.DataAt(idEnd)
-			if dok {
-				tr.WriteData(ds, d.xferBuf)
-			}
-			return
-		}
-		pos = idEnd
-	}
+	tr.WriteSectorData(d.sectorReg, d.xferBuf)
 }
 
 func (d *Disciple) cmdReadAddress() {
@@ -734,6 +720,34 @@ func parseDiskImage(path string, data []byte) (*plus3fdc.Disk, error) {
 		return plus3fdc.ParseD40D80(data)
 	}
 	return plus3fdc.ParseMGT(data)
+}
+
+// DiskModified reports whether the guest has written or formatted the disk in
+// the drive since it was loaded or last saved.
+func (d *Disciple) DiskModified(drive int) bool {
+	return d.HasDisk(drive) && d.disks[drive].Modified()
+}
+
+// FitsMGT reports whether the disk in the drive can be saved as an .mgt. One
+// formatted to another layout needs a .dsk.
+func (d *Disciple) FitsMGT(drive int) bool {
+	if !d.HasDisk(drive) {
+		return false
+	}
+	_, err := d.disks[drive].SerializeMGT()
+	return err == nil
+}
+
+// SaveDisk writes the disk in the drive to path: an EDSK for .dsk, otherwise a
+// raw MGT.
+func (d *Disciple) SaveDisk(drive int, path string) error {
+	if !d.HasDisk(drive) {
+		return fmt.Errorf("disciple: drive %d is empty", drive+1)
+	}
+	if strings.EqualFold(filepath.Ext(path), ".dsk") {
+		return d.disks[drive].SaveDSK(path)
+	}
+	return d.disks[drive].SaveMGT(path)
 }
 
 // EjectDisk removes the disk from the specified drive.

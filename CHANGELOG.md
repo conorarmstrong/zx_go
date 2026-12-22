@@ -4,6 +4,38 @@ All notable changes to this project are documented here. Format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project targets [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.16.0]
+
+**TR-DOS, DISCiPLE and SAM disks can be saved, and a failed save from a menu no longer destroys the old file.**
+
+### Added
+
+- **TR-DOS, DISCiPLE and SAM Coupé disks can be saved.** File → Tapes, Disks &
+  Cartridges has Save As and Eject items for both drives of each. TR-DOS saves
+  `.trd`, the DISCiPLE `.mgt` or `.dsk`, and the SAM `.mgt` or `.sad`. What the
+  guest wrote to them used to be lost.
+- **Those disks ask first too.** Quitting, switching machine, replacing or
+  ejecting one, or disabling the DISCiPLE, asks before discarding changes.
+
+### Fixed
+
+- **Saving over a file from a menu keeps the old one if the save fails.** The
+  file picker emptied it on opening, so v1.15.0's protection did not reach the
+  Save items. Leaving off the extension no longer replaces a file of the full
+  name without asking.
+- A sector written through the DISCiPLE kept its old checksum, so saving the
+  disk as `.dsk` would have marked it damaged.
+- **The debuggers follow a switch to or from the SAM, ZX80 or ZX81.** Memory,
+  read and port watches, the crash detector, write tracing, provenance and time
+  travel stayed listed but never fired again. The visual debugger went on
+  showing the old machine.
+- `step-over` on a CALL with a breakpoint on it reported success without moving.
+- Step and Step Over in the visual debugger, and `replay-back`, never woke a
+  ZX80 or ZX81 from HALT.
+- The title bar shows "(Paused)" when the telnet debugger stops the machine.
+- A snapshot, recording, save state or machine switch that was refused still
+  ended the RZX session in progress.
+
 ## [v1.15.0]
 
 **A review release: snapshots keep their machine and sound, unsaved disks are protected, and many crashes on the SAM, ZX80 and ZX81 are gone.**

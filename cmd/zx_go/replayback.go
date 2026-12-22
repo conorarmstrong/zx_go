@@ -388,7 +388,7 @@ func (t *timeTravelBuffer) replayFrame(points []replayPoint, f ttFrame, stop int
 // copy of the window into it, shortening how far `step-back` can then reach.
 func (t *timeTravelBuffer) replayStep() {
 	t.replaying = true
-	t.emu.cpu.StepInstructionWithIRQ()
+	t.emu.stepCPU()
 	t.replaying = false
 }
 

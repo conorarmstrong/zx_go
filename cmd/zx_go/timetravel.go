@@ -446,6 +446,15 @@ func (t *timeTravelBuffer) Clear() {
 	t.frames = nil
 }
 
+// restart empties the ring and counts from the current CPU's clock. For a core
+// swap: a checkpoint of the old machine cannot be put into the new one.
+func (t *timeTravelBuffer) restart() {
+	t.Clear()
+	t.lastSeenInsns = t.emu.cpu.InstructionCount()
+	t.nextCapture = t.lastSeenInsns + uint64(t.everyInsns)
+	t.captureDue = false
+}
+
 // HeldBytes is the memory the ring's checkpoints hold, a piece shared between
 // consecutive checkpoints counted once.
 func (t *timeTravelBuffer) HeldBytes() int {

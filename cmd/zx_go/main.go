@@ -334,6 +334,10 @@ type emulator struct {
 	// is safe on a nil receiver, so the GUI loop can call it
 	// unconditionally.
 	rdbg *remoteDebugger
+
+	// visualDebuggers points each visual debugger window opened at the
+	// current core, for a machine switch that replaces it.
+	visualDebuggers []func()
 }
 
 // sharedBreakpoints returns the emulator's single shared breakpoint
@@ -662,13 +666,16 @@ func loadDiscipleDisk(emu *emulator, w fyne.Window, drive int) {
 		}
 		path := reader.URI().Path()
 		_ = reader.Close()
-		if err := emu.peripherals.LoadDiscipleDisk(drive, path); err != nil {
-			dialog.ShowError(fmt.Errorf("failed to load disk: %w", err), w)
-			return
-		}
-		slog.Info("disk inserted", "interface", "DISCiPLE", "drive", drive+1, "path", path)
-		dialog.ShowInformation("Disk Loaded",
-			"Inserted "+filepath.Base(path)+" into DISCiPLE drive "+fmt.Sprintf("%d", drive+1)+".", w)
+		// Asked now, not when the picker opened: the guest runs on behind it.
+		confirmDiscard(w, "Replace Disk", emu.unsavedDisk(mediaDisciple, drive), func() {
+			if err := emu.peripherals.LoadDiscipleDisk(drive, path); err != nil {
+				dialog.ShowError(fmt.Errorf("failed to load disk: %w", err), w)
+				return
+			}
+			slog.Info("disk inserted", "interface", "DISCiPLE", "drive", drive+1, "path", path)
+			dialog.ShowInformation("Disk Loaded",
+				"Inserted "+filepath.Base(path)+" into DISCiPLE drive "+fmt.Sprintf("%d", drive+1)+".", w)
+		})
 	}, w)
 	fd.SetFilter(storage.NewExtensionFileFilter([]string{
 		".mgt", ".img", ".sad", ".dsk", ".trd", ".opd", ".d40", ".d80",
@@ -733,26 +740,29 @@ func loadTRDDisk(emu *emulator, w fyne.Window, drive int) {
 		}
 		path := reader.URI().Path()
 		_ = reader.Close()
-		var mountErr error
-		_ = emu.withEmulationPaused(func() error {
-			mountErr = emu.mountTRD(drive, path)
-			return nil
+		// Asked now, not when the picker opened: the guest runs on behind it.
+		confirmDiscard(w, "Replace Disk", emu.unsavedDisk(mediaTRDOS, drive), func() {
+			var mountErr error
+			_ = emu.withEmulationPaused(func() error {
+				mountErr = emu.mountTRD(drive, path)
+				return nil
+			})
+			if mountErr != nil {
+				dialog.ShowError(fmt.Errorf("failed to load TRD: %w", mountErr), w)
+				return
+			}
+			driveName := "A"
+			if drive == 1 {
+				driveName = "B"
+			}
+			slog.Info("disk inserted", "interface", "TR-DOS", "drive", driveName, "path", path)
+			hint := "The machine has reset into TR-DOS."
+			if drive != 0 {
+				hint = "From TR-DOS, select it with: B:"
+			}
+			dialog.ShowInformation("TR-DOS Disk Loaded",
+				"Inserted "+filepath.Base(path)+" into TR-DOS drive "+driveName+".\n"+hint, w)
 		})
-		if mountErr != nil {
-			dialog.ShowError(fmt.Errorf("failed to load TRD: %w", mountErr), w)
-			return
-		}
-		driveName := "A"
-		if drive == 1 {
-			driveName = "B"
-		}
-		slog.Info("disk inserted", "interface", "TR-DOS", "drive", driveName, "path", path)
-		hint := "The machine has reset into TR-DOS."
-		if drive != 0 {
-			hint = "From TR-DOS, select it with: B:"
-		}
-		dialog.ShowInformation("TR-DOS Disk Loaded",
-			"Inserted "+filepath.Base(path)+" into TR-DOS drive "+driveName+".\n"+hint, w)
 	}, w)
 	fd.SetFilter(storage.NewExtensionFileFilter([]string{".trd"}))
 	showFileDialog(fd, w)
@@ -820,8 +830,10 @@ func saveOPDDisk(emu *emulator, w fyne.Window, drive int) {
 		}
 		path := writer.URI().Path()
 		_ = writer.Close()
-		if !strings.HasSuffix(strings.ToLower(path), ".opd") {
-			path += ".opd"
+		path, err = saveTarget(path, ".opd")
+		if err != nil {
+			dialog.ShowError(err, w)
+			return
 		}
 		var saveErr error
 		_ = emu.withEmulationPaused(func() error {
@@ -906,14 +918,17 @@ func loadSAMDisk(emu *emulator, w fyne.Window, drive int) {
 			dialog.ShowError(fmt.Errorf("failed to load SAM disk: %w", derr), w)
 			return
 		}
-		_ = emu.withEmulationPaused(func() error {
-			emu.sam.InsertDisk(drive, disk)
-			return nil
+		// Asked now, not when the picker opened: the guest runs on behind it.
+		confirmDiscard(w, "Replace Disk", emu.unsavedDisk(mediaSAM, drive), func() {
+			_ = emu.withEmulationPaused(func() error {
+				emu.sam.InsertDisk(drive, disk)
+				return nil
+			})
+			slog.Info("disk inserted", "interface", "SAM", "drive", drive+1, "path", path)
+			dialog.ShowInformation("Disk Loaded",
+				fmt.Sprintf("Inserted %s into SAM drive %d.\n%s",
+					filepath.Base(path), drive+1, samBootHint(drive)), w)
 		})
-		slog.Info("disk inserted", "interface", "SAM", "drive", drive+1, "path", path)
-		dialog.ShowInformation("Disk Loaded",
-			fmt.Sprintf("Inserted %s into SAM drive %d.\n%s",
-				filepath.Base(path), drive+1, samBootHint(drive)), w)
 	}, w)
 	fd.SetFilter(storage.NewExtensionFileFilter(samDiskExtensions))
 	showFileDialog(fd, w)
@@ -2379,8 +2394,10 @@ func makeMicrodriveMenu(emu *emulator, w fyne.Window) *fyne.MenuItem {
 				}
 				path := writer.URI().Path()
 				_ = writer.Close()
-				if !strings.HasSuffix(strings.ToLower(path), ".mdr") {
-					path += ".mdr"
+				path, err = saveTarget(path, ".mdr")
+				if err != nil {
+					dialog.ShowError(err, w)
+					return
 				}
 				if err := emu.peripherals.SaveMicrodrive(slot, path); err != nil {
 					dialog.ShowError(fmt.Errorf("save microdrive: %w", err), w)
@@ -3001,6 +3018,7 @@ func main() {
 	}
 
 	a := app.NewWithID("com.conorarmstrong.zxgo")
+	protectSavePickers()
 	a.SetIcon(spectrumIcon())
 
 	// Load persisted settings. Missing or corrupt config falls back
@@ -3205,13 +3223,14 @@ func main() {
 			dialog.ShowError(fmt.Errorf("failed to switch to %s: %w", roms.GetModelName(newModel), err), w)
 			return false
 		}
+		emu.endRZXSessions()
 		// Everything from here mutates the live core, so hold it against the
 		// emulation goroutine: closing the outgoing ULA or swapping cpu/mem
 		// mid-frame is exactly the race.
+		defer emu.rdbg.holdCommands()()
 		emu.coreMu.Lock()
 		defer emu.coreMu.Unlock()
 		emu.adoptCore(fresh)
-		emu.rdbg.attachCPU()
 		if emu.restorePeripherals(cfg) {
 			emu.rebootLocked()
 		}
@@ -3226,7 +3245,6 @@ func main() {
 	var switchModel func(newModel roms.SpectrumModel)
 	switchModel = func(newModel roms.SpectrumModel) {
 		slog.Info("switching model", "to", roms.GetModelName(newModel))
-		emu.endRZXSessions()
 
 		// Pre-flight for ModelNext: surface a friendly dialog when
 		// the distro ROM isn't installed, rather than letting the
@@ -3267,6 +3285,8 @@ func main() {
 				return
 			}
 		}
+
+		emu.endRZXSessions()
 
 		// Pause emulation during switch
 		wasPaused := emu.paused.Load()
@@ -3388,10 +3408,10 @@ func main() {
 		if err := snap.Load(path); err != nil {
 			return nil, fmt.Errorf("load snapshot: %w", err)
 		}
-		emu.endRZXSessions()
 		if err := ensureModel(snap.ModelFor(emu.model)); err != nil {
 			return nil, err
 		}
+		emu.endRZXSessions()
 		if err := applySnapshotToEmulator(emu, snap); err != nil {
 			return nil, fmt.Errorf("apply snapshot: %w", err)
 		}
@@ -3408,10 +3428,10 @@ func main() {
 		if err := emu.spectrumOnlyFeature(); err != nil {
 			return err
 		}
-		emu.endRZXSessions()
 		if err := ensureModel(rzxModel(file, emu.model)); err != nil {
 			return err
 		}
+		emu.endRZXSessions()
 		if err := emu.startRZXPlayback(file); err != nil {
 			return fmt.Errorf("start RZX playback: %w", err)
 		}
@@ -3747,10 +3767,8 @@ func main() {
 						// the format that keeps the most state.
 						path := writer.URI().Path()
 						if snapshot.DetectFormat(path) == snapshot.FormatUnknown {
-							path = ensureFileExt(path, ".szx")
-							if snapshot.DetectFormat(path) == snapshot.FormatUnknown {
-								_ = os.Remove(path) // the empty file the dialog made
-								dialog.ShowError(fmt.Errorf("%s.szx already exists: to replace it, type its full name", filepath.Base(path)), w)
+							if path, err = saveTarget(path, ".szx"); err != nil {
+								dialog.ShowError(err, w)
 								return
 							}
 						}
@@ -3912,6 +3930,10 @@ func main() {
 				fyne.NewMenuItem("Load DISCiPLE Disk 2...", func() {
 					loadDiscipleDisk(emu, w, 1)
 				}),
+				saveMediaItem(emu, w, mediaDisciple, 0),
+				saveMediaItem(emu, w, mediaDisciple, 1),
+				ejectMediaItem(emu, w, mediaDisciple, 0),
+				ejectMediaItem(emu, w, mediaDisciple, 1),
 				fyne.NewMenuItem("Load Disk A...", func() {
 					confirmDiscard(w, "Replace Disk", modifiedOnly(emu.peripherals.Plus3DiskModified(0), "+3 disk A"),
 						func() { loadPlus3Disk(emu, w, currentModel, 0) })
@@ -3946,18 +3968,20 @@ func main() {
 				fyne.NewMenuItem("Load TR-DOS Disk B (.TRD)...", func() {
 					loadTRDDisk(emu, w, 1)
 				}),
-				fyne.NewMenuItem("Eject TR-DOS Disk A", func() {
-					emu.ejectTRD(0)
-				}),
-				fyne.NewMenuItem("Eject TR-DOS Disk B", func() {
-					emu.ejectTRD(1)
-				}),
+				saveMediaItem(emu, w, mediaTRDOS, 0),
+				saveMediaItem(emu, w, mediaTRDOS, 1),
+				ejectMediaItem(emu, w, mediaTRDOS, 0),
+				ejectMediaItem(emu, w, mediaTRDOS, 1),
 				fyne.NewMenuItem("Load SAM Disk 1 (.mgt/.sad/.dsk/.sbt)...", func() {
 					loadSAMDisk(emu, w, 0)
 				}),
 				fyne.NewMenuItem("Load SAM Disk 2 (.mgt/.sad/.dsk/.sbt)...", func() {
 					loadSAMDisk(emu, w, 1)
 				}),
+				saveMediaItem(emu, w, mediaSAM, 0),
+				saveMediaItem(emu, w, mediaSAM, 1),
+				ejectMediaItem(emu, w, mediaSAM, 0),
+				ejectMediaItem(emu, w, mediaSAM, 1),
 				fyne.NewMenuItem("Save Disk A (DSK)...", func() {
 					savePlus3Disk(emu, w, 0)
 				}),
@@ -4057,8 +4081,10 @@ func main() {
 						}
 						path := writer.URI().Path()
 						_ = writer.Close()
-						if !strings.HasSuffix(strings.ToLower(path), ".rzx") {
-							path += ".rzx"
+						path, err = saveTarget(path, ".rzx")
+						if err != nil {
+							dialog.ShowError(err, w)
+							return
 						}
 						if err := emu.startRZXRecording(path, false); err != nil {
 							dialog.ShowError(fmt.Errorf("start RZX recording: %w", err), w)
@@ -4104,8 +4130,10 @@ func main() {
 						}
 						path := writer.URI().Path()
 						_ = writer.Close()
-						if !strings.HasSuffix(strings.ToLower(path), ".png") {
-							path += ".png"
+						path, err = saveTarget(path, ".png")
+						if err != nil {
+							dialog.ShowError(err, w)
+							return
 						}
 						if err := printer.Save(path); err != nil {
 							dialog.ShowError(fmt.Errorf("save printer output: %w", err), w)
@@ -4518,7 +4546,7 @@ func main() {
 				})
 			}
 
-			discipleItem.Action = func() {
+			toggleDisciple := func() {
 				if emu.peripherals.IsDiscipleEnabled() {
 					emu.cpu.PreFetchHook = nil
 					emu.cpu.PostFetchHook = nil
@@ -4540,6 +4568,11 @@ func main() {
 					updateLabels()
 					w.MainMenu().Refresh()
 				})
+			}
+			// Taking the interface out takes its disks with it.
+			discipleItem.Action = func() {
+				lost := append(emu.unsavedDisk(mediaDisciple, 0), emu.unsavedDisk(mediaDisciple, 1)...)
+				confirmDiscard(w, "Disable Disciple", lost, toggleDisciple)
 			}
 
 			toggleMF := func(variant multiface.MultifaceType) {
@@ -4761,7 +4794,7 @@ func main() {
 					// never ended, IM 1 / IM 2 handlers never ran and F8 / F12
 					// did nothing while single-stepping. Telnet `step` and
 					// Step Over already use the IRQ-aware path.
-					func() { emu.cpu.StepInstructionWithIRQ() },
+					emu.stepCPU,
 					func() { emu.paused.Store(false) },
 					func() bool { return emu.paused.Load() },
 				)
@@ -4776,54 +4809,25 @@ func main() {
 					lines := debugger.Disassemble(read, c.PC, 1)
 					if len(lines) == 0 || len(lines[0].Bytes) == 0 ||
 						!isCallLike(lines[0].Bytes[0], lines[0].Bytes) {
-						c.StepInstructionWithIRQ()
+						emu.stepCPU()
 						return
 					}
 					target := c.PC + uint16(len(lines[0].Bytes))
 					const stepCap = 20_000_000
 					for i := 0; i < stepCap; i++ {
-						c.StepInstructionWithIRQ()
+						emu.stepCPU()
 						if c.PC == target {
 							break
 						}
 					}
 				})
-				// Wire breakpoints + register watchpoints: the CPU checks
-				// both before each instruction and auto-pauses on a hit.
-				emu.cpu.BreakpointCheck = func(pc uint16) bool {
-					if dbg.CheckBreakpoint() || dbg.CheckWatchpoints() {
-						emu.paused.Store(true)
-						return true
-					}
-					return false
-				}
 				// Surface Spectrum Next state in the debugger when this
 				// emulator instance was built as ModelNext.
 				if currentModel == roms.ModelNext {
 					dbg.SetNextProvider(newNextDebugProvider(emu))
 					dbg.SetNextRegAccessor(emu.nextRegs)
 				}
-				// Hand the visual debugger the same BankAccessor the
-				// telnet bank-peek / bank-poke commands use so the two
-				// surfaces share behaviour.
-				dbg.SetBankAccessor(&emuBanks{mem: emu.mem, emu: emu})
-				// Wire M1-fetch history. If the telnet debugger
-				// already started one, reuse it (single ring, two
-				// surfaces); otherwise allocate a default-sized wide
-				// ring for the visual debugger (interactive
-				// investigation always wants IX/IY/HL visible).
-				if emu.debugHistory == nil {
-					emu.debugHistory = debugger.NewHistoryWide(4096)
-					emu.cpu.AddPreFetchHook("visual-debugger-history", func(pc uint16) {
-						c := emu.cpu
-						// Same builder as the telnet surface: both write
-						// into this one ring, so an entry must not mean
-						// different things depending on who opened it.
-						emu.debugHistory.Push(buildGUIHistoryEntry(emu, pc, true))
-						c.BranchSource = 0
-						c.BranchFrom = 0
-					})
-				}
+				emu.attachVisualDebugger(dbg)
 				dbg.SetHistory(emu.debugHistory)
 				dbg.Show()
 			}),

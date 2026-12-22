@@ -108,7 +108,6 @@ func (e *emulator) quickLoadState() error {
 	}
 	return e.withEmulationPaused(func() error {
 		if !e.snapshotQuickSave() {
-			e.endRZXSessions()
 			return e.loadRegistryState(path)
 		}
 		snap := snapshot.New()
@@ -168,6 +167,7 @@ func (e *emulator) loadRegistryState(path string) error {
 	if want := roms.GetModelName(e.model); machine != want {
 		return fmt.Errorf("this save state is from a %s, and this is a %s", machine, want)
 	}
+	e.endRZXSessions()
 	e.coreMu.Lock()
 	defer e.coreMu.Unlock()
 	return e.stateRegistry().Restore(state)

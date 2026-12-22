@@ -448,9 +448,34 @@ func (t *Track) Bytes() []byte {
 	return out
 }
 
+// WriteSectorData replaces the data field of the sector numbered r and writes
+// the CRC that goes with it, as the controller does. It reports false if the
+// track has no such sector.
+func (t *Track) WriteSectorData(r byte, data []byte) bool {
+	for pos := 0; ; {
+		_, _, id, _, idEnd, ok := t.idAt(pos)
+		if !ok {
+			return false
+		}
+		if id != r {
+			pos = idEnd
+			continue
+		}
+		start, deleted, ok := t.dataAt(idEnd)
+		if !ok {
+			return false
+		}
+		crc := initialDataCRC(deleted)
+		for _, b := range data {
+			crc = crcUpdate(crc, b)
+		}
+		t.WriteData(start, append(append([]byte(nil), data...), byte(crc>>8), byte(crc)))
+		return true
+	}
+}
+
 // WriteData overwrites the track byte stream starting at position pos
-// with the given bytes. Used by peripheral packages that implement
-// write-sector operations.
+// with the given bytes.
 func (t *Track) WriteData(pos int, data []byte) {
 	t.modified = true
 	for i, b := range data {

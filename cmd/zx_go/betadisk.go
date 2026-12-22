@@ -17,8 +17,10 @@ import (
 // Disk is a classic-Spectrum interface; it's most at home on the Pentagon (and
 // other 128K clones) but also works on the 48K/128K. The Next has its own
 // divMMC-based storage, and the ZX80/81 predate it.
-func (e *emulator) betaSupported() bool {
-	switch e.model {
+func (e *emulator) betaSupported() bool { return betaSupportedOn(e.model) }
+
+func betaSupportedOn(model roms.SpectrumModel) bool {
+	switch model {
 	case roms.Model48K, roms.Model128K, roms.ModelPlus2, roms.ModelPentagon:
 		return true
 	}
@@ -109,11 +111,4 @@ func (e *emulator) bootTRDOS() {
 	}
 	e.mem.SetBetaActive(true)
 	e.cpu.PC = 0
-}
-
-// ejectTRD removes the disk in the given Beta drive.
-func (e *emulator) ejectTRD(drive int) {
-	if e.betaDisk != nil {
-		e.betaDisk.FDC.Mount(drive, nil)
-	}
 }
