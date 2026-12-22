@@ -23,7 +23,7 @@ func TestSavePickerLeavesTheFileUntilItIsWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := w.URI().Path(); got != path {
+	if got := filepath.FromSlash(w.URI().Path()); got != path {
 		t.Errorf("URI = %q", got)
 	}
 	_ = w.Close()
