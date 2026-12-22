@@ -201,20 +201,18 @@ func sdVersionWarning(basename, installedHash string) string {
 //   - FPGABootROM is the 8 KB FPGA boot loader that runs FIRST on
 //     a real Spectrum Next cold reset. It does basic config, reads
 //     TBBLUE.FW from the SD card, and hands off to the NextZXOS
-//     firmware. Mirrored across $0000-$3FFF while active; clears
-//     itself when NextReg $03 (machine type) is written. Optional
-//     — if absent we fall back to direct enNextZX boot, which on
-//     stock 24.11 distro hits the bank-2 → bank-3 $3D00 dispatch
-//     that requires the bootrom-installed divMMC RAM trampoline.
+//     firmware. Visible at $0000-$1FFF while active; clears
+//     itself when NextReg $03 (machine type) is written. Bundled;
+//     see BootCore.
 const (
 	DistroROM   = "enNextZX.rom"
 	DivMMCROM   = "enNxtmmc.rom"
-	FPGABootROM = "tbblue_loader.rom"
-	// FPGABootROM30205 is the boot loader of core 3.02.05, the 30205
-	// branch's cores/zxnext/src/rom/bootrom.bin, built for that core's
-	// $0000-$1FFF boot ROM window; see BootCore. Not bundled: its boot
-	// code source is not published beside it, so the user installs it.
-	FPGABootROM30205 = "tbblue_loader_30205.rom"
+	FPGABootROM = "tbblue_loader_30205.rom"
+	// FPGABootROM30203 is the loader of cores up to 3.02.03, which had a
+	// $0000-$3FFF boot ROM window. Not bundled. The name differs from
+	// FPGABootROM's so that a copy installed for an older zx_go is never run
+	// in the narrow window.
+	FPGABootROM30203 = "tbblue_loader.rom"
 	// MultifaceROM is the 8 KB Multiface 128 ROM that real boot.bin
 	// loads into RAMPAGE 0x05 lower half. NextZXOS uses Multiface
 	// services (snapshot save, NMI menu) which read from this
@@ -360,8 +358,8 @@ var ErrROMNotInstalled = errors.New("ROM file not installed")
 func LoadROM(filename string) ([]byte, error) {
 	data, err := LoadInstalledROM(filename)
 	if errors.Is(err, ErrROMNotInstalled) && filename == FPGABootROM {
-		// The FPGA loader (tbblue_loader.rom) is GPLv3 open-source
-		// firmware — NOT one of the licensed NextZXOS ROMs — so we
+		// The FPGA loader is GPLv3 firmware — NOT one of the
+		// licensed NextZXOS ROMs — so we
 		// bundle it and fall back to the embedded copy when it's not
 		// installed on disk. This makes the Next boot work out-of-box
 		// once the user has the (downloaded) NextZXOS ROMs, without
@@ -396,22 +394,13 @@ func LoadInstalledROM(filename string) ([]byte, error) {
 }
 
 // BootCore reports which core's boot path to model and returns the loader's
-// file name and whether the boot ROM window is the narrow one. By default it
-// is core 3.02.05, the newest public core, whose loader was rebuilt for
-// NextZXOS 2.10 and whose zxnext.vhd shows the boot ROM at $0000-$1FFF only,
-// whenever that loader is installed; it is not bundled (its boot code source
-// is not published beside it), so without it the bundled 3.02.03 loader and
-// its $0000-$3FFF window are used. ZX_GO_NEXT_CORE=3.02.03 or 3.02.05 forces
-// one.
+// file name and whether the boot ROM window is the narrow one. It is core
+// 3.02.05, the newest public core, whose zxnext.vhd shows the boot ROM at
+// $0000-$1FFF only and whose loader is bundled. ZX_GO_NEXT_CORE=3.02.03 selects
+// that core's $0000-$3FFF window and its loader, which must be installed.
 func BootCore() (loader string, lowOnly bool) {
-	switch os.Getenv("ZX_GO_NEXT_CORE") {
-	case "3.02.05":
-		return FPGABootROM30205, true
-	case "3.02.03":
-		return FPGABootROM, false
+	if os.Getenv("ZX_GO_NEXT_CORE") == "3.02.03" {
+		return FPGABootROM30203, false
 	}
-	if _, err := LoadInstalledROM(FPGABootROM30205); err == nil {
-		return FPGABootROM30205, true
-	}
-	return FPGABootROM, false
+	return FPGABootROM, true
 }

@@ -14,8 +14,8 @@ runs entirely through faithful Z80 execution — no captured-state replay.
 ## Installing the Next ROMs
 
 The Next needs the NextZXOS ROMs from the official distro. **The FPGA
-loader (`tbblue_loader.rom`) is GPLv3 open-source firmware and is now
-bundled with the emulator — you don't install it.** Only the two
+loader (`tbblue_loader_30205.rom`) is GPLv3 firmware and is bundled
+with the emulator — you don't install it.** Only the two
 licensed ROMs below are user-provided; when you first select the Next
 without them, the emulator offers to download them from the official
 distribution (or install by hand — licensing, see README):

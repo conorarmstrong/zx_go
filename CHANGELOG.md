@@ -4,6 +4,26 @@ All notable changes to this project are documented here. Format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project targets [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.17.0]
+
+**The Next starts with the boot code of core 3.02.05, the newest public core.**
+
+### Changed
+
+- **The bundled Next boot code is now the one from core 3.02.05**, as
+  `tbblue_loader_30205.rom`, with that core's boot ROM window of $0000-$1FFF.
+  Nothing needs installing. If the SD card is missing or has no firmware, its
+  screen now shows the board, the core version and which card failed.
+- The older boot code is no longer bundled. `ZX_GO_NEXT_CORE=3.02.03` still
+  selects it, but needs `tbblue_loader.rom` in the Next ROM folder.
+
+### Fixed
+
+- **The licence notice for the Next boot code was wrong.** The old file was
+  described as GPLv3. The ZX Spectrum Next team says code that old may only be
+  used in non-commercial desktop emulators. The new file is GPLv3. See
+  `LICENSES/tbblue_loader-NOTICE.md`.
+
 ## [v1.16.1]
 
 **Late disk changes are asked about, breakpoint actions no longer freeze the emulator, and traces follow a machine switch.**

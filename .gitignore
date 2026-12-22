@@ -48,8 +48,8 @@ games/
 # emulator downloads/installs these here at runtime (Machine → Next,
 # or File → Install Next ROMs…).
 #
-# NOTE: the GPLv3 FPGA loader (tbblue_loader.rom) IS shipped with the
-# emulator, but as an EMBEDDED asset at pkg/roms/data/tbblue_loader.rom
+# NOTE: the GPLv3 FPGA loader (tbblue_loader_30205.rom) IS shipped with the
+# emulator, but as an EMBEDDED asset at pkg/roms/data/tbblue_loader_30205.rom
 # (committed, attribution in LICENSES/tbblue_loader-NOTICE.md) — NOT
 # from this user-local directory. So everything under roms/next/ is
 # correctly ignored.

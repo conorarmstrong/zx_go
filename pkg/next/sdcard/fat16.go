@@ -84,7 +84,7 @@ func BuildFAT16(dir string, opts BuildOpts) ([]byte, error) {
 	const rootDirSectors = (rootDirEntries * 32) / sectorSize // 32 sectors
 	// Partition start LBA. We use 2048 (1 MB alignment) to match modern
 	// SD-card formatting conventions. the reference Spectrum Next emulator's tbblue.mmc uses the
-	// same offset; the FPGA bootrom (tbblue_loader.rom) was validated
+	// same offset; the core 3.02.03 bootrom (tbblue_loader.rom) was validated
 	// against that layout, and starting at LBA 1 trips its mount path.
 	const partitionStartLBA = 2048
 	totalSectors := opts.SizeMB * 1024 * 1024 / sectorSize // sectors in the image
@@ -564,9 +564,9 @@ func padFAT(s string, n int) string {
 // * /docs, /src — documentation
 //
 // TBBLUE.FW and TBBLUE.TBU are KEPT — the FPGA bootrom
-// (tbblue_loader.rom, path B) scans the root directory for
+// scans the root directory for
 // "TBBLUE FW " (8.3 packed, single trailing space) at offset
-// $0438 of itself and loads the file's clusters to $6000 before
+// $0438 of itself in core 3.02.03's loader, and loads the file's clusters to $6000 before
 // JP $6000. Without it, the bootrom silently exits via the
 // failure RET in $0138 and the next instruction (JP $0100) HALTs
 // the CPU.

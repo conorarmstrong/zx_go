@@ -68,6 +68,12 @@ import (
 // state where almost nothing has moved yet.
 const oracleBootFrames = 120
 
+// oracleNextBootFrames is the same point on a Next: NextZXOS running with
+// interrupts on. At 120 frames the firmware is still loading with them off, and
+// the picture is whatever the boot loader left; core 3.02.05's leaves tilemap
+// data that covers Layer 2, so its scroll could not reach a pixel.
+const oracleNextBootFrames = 500
+
 // oracleInstructions is K: how far the machine runs after the capture, on each
 // of the two passes. Ten frames' worth on a 48K, so several ULA interrupts and
 // several flash-counter steps fall inside the replay window.
@@ -961,7 +967,11 @@ func reportCPUDivergence(t *testing.T, a, b []byte) {
 func oracleMachine(t *testing.T, model roms.SpectrumModel) *emulator {
 	t.Helper()
 	emu := quietEmulator(t, model)
-	oracleBoot(emu, model, oracleBootFrames)
+	frames := oracleBootFrames
+	if model == roms.ModelNext {
+		frames = oracleNextBootFrames
+	}
+	oracleBoot(emu, model, frames)
 	return emu
 }
 

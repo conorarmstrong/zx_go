@@ -1,8 +1,8 @@
 # zx_go Roadmap
 
-**Stage: released (v1.16.1)** · next: a reference emulator for the Next, where "the games run" becomes "arbitrary `.NEX` titles run" and no claim outruns what is wired
+**Stage: released (v1.17.0)** · next: a reference emulator for the Next, where "the games run" becomes "arbitrary `.NEX` titles run" and no claim outruns what is wired
 
-> **Last reviewed:** 2026-11-24 · **Last updated:** 2026-12-10 · **Change:** major (items 1, 3 and 7 done and removed, item 2 closed, item 5 widened) · **Target:** real Sinclair hardware, and the Spectrum Next FPGA core (System/Next 26.11a, core 3.03.03), as defined by `zxnext.vhd`
+> **Last reviewed:** 2026-11-24 · **Last updated:** 2026-12-22 · **Change:** minor (item 8: VHDL rechecked, boot code bundled) · **Target:** real Sinclair hardware, and the Spectrum Next FPGA core (System/Next 26.11a, core 3.03.03), as defined by `zxnext.vhd`
 
 zx_go is a hardware-faithful emulator for the Sinclair 8-bit line, written in Go. This page is the summary; the
 detail is in the open-work items below, in [`docs/compatibility.md`](docs/compatibility.md) and in
@@ -97,7 +97,7 @@ behaviour). If you change one, re-check the citation.
 
 ---
 
-## CURRENT STATE (2026-12-22, v1.16.1)
+## CURRENT STATE (2026-12-22, v1.17.0)
 
 Every machine listed above boots and is interactive. The classic line is
 mature. The Next cold-boots NextZXOS through the real FPGA chain to an
@@ -633,7 +633,7 @@ against `30205` (VHDL only, ignoring Vivado netlists) gives:
 | Change | Guest-visible | Status |
 |---|---|---|
 | NR$0A bit 5 (`sd_swap`) needs bit 2 set in the same write, in config mode (3.02.04, `6395c28`) | yes | **done**, `TestSpec_NR0A_SDSwapNeedsLockBit` |
-| Boot ROM shrinks to `$0000-$1FFF`; config memory shows through `$2000-$3FFF` (`zxnext.vhd` `cpu_a(15 downto 13)`) | yes | **done**: the default whenever `tbblue_loader_30205.rom` is installed; `TestBootROMWindow`, `TestBootCore` |
+| Boot ROM shrinks to `$0000-$1FFF`; config memory shows through `$2000-$3FFF` (`zxnext.vhd` `cpu_a(15 downto 13)`) | yes | **done**: the default, loader bundled; `TestBootROMWindow`, `TestBootCore` |
 | NR$A0 bit 1 (Pi SPI slave enable) is now live, readable, and sticky across reset | yes, via NR$A0 | **done**, `TestNRA0Bit1SurvivesAResetAndTheRestDoesNot` |
 | Six-button Mega Drive pad also reports as three-button (`md6_joystick_connector_x2.vhd`) | yes | not modelled: no Mega Drive pad in zx_go |
 | `spi_master` refuses a new transaction while `rd` or `wr` is held (`spi_active`) | SD SPI only | **no change needed**: one transfer per port access, which is what `spi_active` enforces |
@@ -641,17 +641,28 @@ against `30205` (VHDL only, ignoring Vivado netlists) gives:
 | PS/2 hotkeys: expansion bus F11/F12 moved to F5/F6, F12 a second PS/2 reset | no, host keyboard | not applicable |
 | `t80n` CPU: debug variant is the production default (`g_option` `$FFF2`); `mcode` and `alu` identical | no | no behaviour change found |
 
-**Status 2026-11-25: done as far as public evidence reaches.** The boot path defaults to core 3.02.05 whenever
-its loader, `tbblue_loader_30205.rom` (the 30205 branch's `bootrom.bin`), is installed, with that core's boot ROM
-window of $0000-$1FFF (`TestBootROMWindow`, `TestBootCore`); it boots to the NextZXOS menu. The loader is not
-bundled, because its boot code source is not published beside it, so without it the bundled 3.02.03 loader runs.
-`ZX_GO_NEXT_CORE` forces either. The 3.03 features cannot be modelled: rechecked 2026-11-25, `30205` is still the
-newest branch and no 3.03 VHDL is public.
+**Rechecked 2026-12-22.** `30205` has moved from `15e206d` (2026-09-25) to `48d6d24` (2026-12-19), still 3.02.05.
+The CPU, DMA, Copper, sprite, audio and serial sources are unchanged. No emulator change was needed:
+
+| Change | Why it does not apply |
+|---|---|
+| NR$11 gains HDMI v3 modes, and bit 7 to write it outside config mode | `g_board_issue >= 2` or the issue 2/3 HDMI build; NR$0F says we are an issue 3 board, and we model its VGA build |
+| `/ROMCS` is sampled later, and its replacement ROM comes from SRAM bank 5, not divMMC banks 14/15 | nothing drives the expansion bus `/ROMCS` in zx_go |
+| Expansion bus memory cycles are hidden unless the slot holds its standard bank | expansion bus pins only |
+| Hotkeys no longer fire more than once per press | host keyboard |
+| HDMI windows moved in `zxula_timing.vhd` | HDMI output only; the ULA counters are the same |
+| Anti-brick core: 60 Hz default, divMMC and Multiface back, sprites out | not the Next core |
+
+**Boot code.** The 3.02.05 loader is bundled as `tbblue_loader_30205.rom`, with that core's boot ROM window of
+$0000-$1FFF (`TestBootROMWindow`, `TestBootCore`). The team published it under GPL3 for emulators on 2026-11-15
+(`228cf78`); its source is still not public, which `LICENSES/tbblue_loader-NOTICE.md` says.
+`ZX_GO_NEXT_CORE=3.02.03` selects the older core's window and needs its loader installed. The 3.03 features cannot
+be modelled: no 3.03 VHDL is public.
 
 Next steps, in order:
 
-1. Nothing left on 3.02.05 short of its loader source being published, which would let it be bundled.
-2. Watch the official repo for a 3.03 branch. Last checked 2026-11-25: `30205` (3.02.05, 2026-09-25) is the newest branch and `master` is still 3.02.03; no tags.
+1. Nothing left on 3.02.05.
+2. Watch the official repo for a 3.03 branch, and `30205` for new commits. Last checked 2026-12-22, at `48d6d24`; `master` is still 3.02.03; no tags.
 3. For the 3.03 features, the only evidence today is the register map and behaviour of the shipped
    NextZXOS 2.10a and the Next manual. Do not invent hardware from that. Anything modelled without VHDL
    must be labelled as not VHDL-derived.
@@ -826,6 +837,7 @@ Newest first. Earlier history is in `CHANGELOG.md` and git.
 
 | Date | What landed |
 |---|---|
+| 2026-12-22 | Next: boots with the bundled core 3.02.05 boot code. The public VHDL was rechecked at `48d6d24`: no emulator change needed (item 8). |
 | 2026-12-10 | Beta Disk: TR-DOS finds a mounted disk (the WD1793 index pulse), so real `.trd` images boot, and truncated `.trd` dumps load. Next: DAC ports decode under NR$08 bit 3 and NR$84, NR$82-85 reset values, NR$31 in the raster journal. SAM Coupé row corrected (stereo, symbol keys and GUI disk load were already done). |
 | 2026-12-10 | Android and iOS builds: touch keyboard with latching shifts, touch joystick, machine picker, picker loading, pause/reset; APK and simulator app package (item 9). |
 | 2026-12-10 | Browser: the classic machines run as WebAssembly in a web page (`make web`, `docs/web.md`): ROMs embedded, canvas video, Web Audio sound, any-layout keyboard, snapshot and tape files from disk with fast tape load. 50 fps in headless Chrome. Next, SAM Coupe, ZX80/81, disks and peripherals are not in the page. |
@@ -849,6 +861,7 @@ Newest first. Earlier history is in `CHANGELOG.md` and git.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-22 | minor | Item 8: VHDL rechecked at `48d6d24`, boot code bundled. |
 | 2026-12-10 | minor | SAM Coupé row no longer lists stereo audio, GUI disk load and symbol keys as open; they were done. Progress log row added. |
 | 2026-12-10 | minor | Item 9 added (Android and iOS builds); Platforms row and open-item count updated. |
 | 2026-12-10 | minor | Browser (WebAssembly) build added to the Platforms row and the progress log. |

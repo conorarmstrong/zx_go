@@ -1,56 +1,63 @@
-# Bundled component: ZX Spectrum Next FPGA loader (`tbblue_loader.rom`)
+# Bundled component: ZX Spectrum Next boot code (`tbblue_loader_30205.rom`)
 
-zx_go bundles one third-party binary, embedded at
-`pkg/roms/data/tbblue_loader.rom` (8192 bytes) and loaded as the
-Spectrum Next FPGA boot loader.
+zx_go embeds one Spectrum Next binary, at
+`pkg/roms/data/tbblue_loader_30205.rom` (8192 bytes).
 
 ## What it is
 
-The 8 KB Z80 firmware loader the Spectrum Next's FPGA core runs first
-at power-on: it initialises the machine, reads the core / NextZXOS ROM
-from the SD card, and hands off. zx_go (like the jnext emulator, which
-calls the same file `nextboot.rom`) loads it as a standalone blob
-because it does not execute the FPGA bitstream itself.
+The 8 KB of Z80 code the Spectrum Next core runs first at power-on. It
+initialises the machine, loads the firmware (`TBBLUE.FW`) from the SD card and
+hands over. It is data to zx_go: the emulated Z80 runs it.
 
-## Copyright and license
+The file is `boot-30204.bin`, unmodified, from `tbblue.zip` in the official
+core repository:
 
-> ZX Spectrum Next Firmware
-> Copyright 2020 Garry Lancaster, Fabio Belavenuto & Victor Trucco
+- <https://gitlab.com/SpectrumNext/ZX_Spectrum_Next_FPGA>, branch `30205`,
+  `cores/zxnext/src/rom/tbblue.zip` (commit `228cf78`, "versioned bootrom code
+  for emulators")
+- SHA-256 `33f04fd104eb428eff1afe18854e3fc232019a20948ce8efed01f04f1196d815`
 
-Licensed under the **GNU General Public License, version 3 or later
-(GPL-3.0-or-later)**. The startup runtime (`crt0.s`) is from SDCC and
-is GPL-2.0-or-later. The full GPLv3 text is in
-[`LICENSES/GPL-3.0.txt`](GPL-3.0.txt).
+It is the same file as that branch's `cores/zxnext/src/rom/bootrom.bin`, so it
+is the boot code of core 3.02.05 as well as 3.02.04.
 
-This component is **distinct** from the proprietary NextZXOS ROMs
-(`enNextZX.rom`, `enNxtmmc.rom`), which contain Amstrad / Sky
-copyrighted material and are therefore **NOT** bundled — they are
-downloaded by the user from the official Spectrum Next distribution.
+## Copyright and licence
 
-## Corresponding source
+Written by members of the ZX Spectrum Next team. It includes a limited FAT
+implementation from the Minimig project, (c) Dennis van Weeren, Jakub Bednarski
+and AMR, adapted by the ZX Spectrum Next team.
 
-The binary is an unmodified build of the official firmware source.
-The complete corresponding source ships inside every official
-Spectrum Next distribution archive (the same one users download for
-the NextZXOS ROMs) under:
+The README inside `tbblue.zip` states:
 
-    src/firmware/loader/        (the loader C/asm sources + Makefile)
-    src/firmware/LICENSE        (the GPLv3 text)
+> License applied to boot code versions 30204 and later is GPL3.
 
-e.g. in `sn-complete-24.11.zip` from
-<https://www.specnext.com/latestdistro/>. The firmware is also
-maintained in the official "next-firmware" repository published by the
-ZX Spectrum Next team (Garry Lancaster et al.).
+The licence text is in [`LICENSES/GPL-3.0.txt`](GPL-3.0.txt).
 
-In accordance with GPLv3 §6, that source is the corresponding source
-for the bundled binary. No modifications were made to the firmware;
-zx_go embeds an unmodified build of it.
+The boot code contains the "sinclair.fzx" font, which that README describes as
+freeware, copyright Proxima Software, converted to FZX by Einar Saukas. The FZX
+format is by Andrew Owen.
 
-## Why this satisfies the GPL
+## Source
 
-The loader is a separate Z80 program that zx_go *loads as data* at
-runtime — it is not linked into the zx_go binary. This is an
-"aggregate" under GPLv3 §5: only `tbblue_loader.rom` is GPL-licensed;
-the rest of zx_go is under its own license. zx_go's obligation for
-this file is to ship the GPLv3 license text (done, above) and to make
-the corresponding source available (done, above).
+The ZX Spectrum Next team publishes this version as a binary. As of 2026-12-22
+its source was not in the core repository or in the distribution repository
+(<https://gitlab.com/thesmog358/tbblue>), whose `src/firmware/loader/` holds the
+source of an earlier version. zx_go has no source beyond what is published
+there. Ask the ZX Spectrum Next team for it.
+
+## Relation to the rest of zx_go
+
+The boot code is a separate program that zx_go loads as data; it is not linked
+into zx_go. Only this file is under the GPL. The rest of zx_go is under its own
+licence.
+
+It is distinct from the NextZXOS ROMs (`enNextZX.rom`, `enNxtmmc.rom`), which
+contain Amstrad / Sky copyrighted material and are not bundled. The user
+downloads them from the official Spectrum Next distribution.
+
+## Earlier releases
+
+Up to v1.16.1 zx_go bundled `boot-30100.bin` as `tbblue_loader.rom` and
+described it as GPLv3. The same README says boot code before 30204 contains the
+Sinclair ROM font and is licensed only for use in non-commercial desktop
+emulators, under the permission Amstrad gave emulator authors in 1999. It is no
+longer bundled.

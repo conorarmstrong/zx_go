@@ -106,6 +106,8 @@ func installNextROM(w fyne.Window) {
 			role = "✓ Recognised: divMMC / esxDOS overlay (enables SD-card and dot-commands)."
 		case install.FPGABootROM:
 			role = "✓ Recognised: FPGA boot loader (enables proper cold-boot path)."
+		case install.FPGABootROM30203:
+			role = "✓ Recognised: older FPGA boot loader (used only with ZX_GO_NEXT_CORE=3.02.03)."
 		default:
 			role = fmt.Sprintf(
 				"⚠️ Filename %q is not one the emulator looks up. Expected one of:\n • %s\n • %s\n • %s\nFile was installed anyway in case you know what you're doing.",
@@ -1121,7 +1123,7 @@ func wireNextSubsystems(e *emulator) error {
 		case errors.Is(err, install.ErrROMNotInstalled):
 			// LoadROM falls back to the bundled GPLv3 loader for the
 			// default core, so this fires only for a core whose loader
-			// is not bundled (ZX_GO_NEXT_CORE=3.02.05) and not installed,
+			// is not bundled (ZX_GO_NEXT_CORE=3.02.03) and not installed,
 			// or a build missing the embedded asset.
 			slog.Warn("next: FPGA loader unavailable — falling back to direct enNextZX boot (will drop to 48K BASIC).", "loader", loader)
 			fpgaBootArmed = false
@@ -1257,8 +1259,8 @@ func wireNextSubsystems(e *emulator) error {
 	// $ZX_GO_NO_FPGA_BOOTROM=1 opts out (booting through the classic
 	// ROM banks directly), kept for regression testing / users who
 	// specifically want the old behaviour. With no opt-out and no
-	// installed tbblue_loader.rom we log a warning and boot the
-	// legacy direct path.
+	// loader available we log a warning and boot the legacy direct
+	// path.
 	if spec := os.Getenv("ZX_GO_CONFIG_WRITE_TRACE"); spec != "" {
 		// spec format: "page:addr_lo-addr_hi" hex (e.g. "03:0000-0017"
 		// to log every config-mode write to ROM 3 at $0000-$0017).
@@ -1353,7 +1355,7 @@ func wireNextSubsystems(e *emulator) error {
 		}
 	}
 	// FPGA bootrom: default ON. This is the *real* Spectrum Next
-	// boot path — tbblue_loader.rom does the splash + ROM-load
+	// boot path — the FPGA loader does the splash + ROM-load
 	// sequence, hands off to NextZXOS via a soft reset, and the
 	// final state is the NextZXOS Browser. Per the project's
 	// "no hacks" rule, this must be the default.

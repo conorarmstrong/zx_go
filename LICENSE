@@ -25,7 +25,7 @@ SOFTWARE.
 NOTE ON BUNDLED COMPONENTS
 
 This project embeds the ZX Spectrum Next FPGA boot loader
-(pkg/roms/data/tbblue_loader.rom), which is licensed under the GNU General
+(pkg/roms/data/tbblue_loader_30205.rom), which is licensed under the GNU General
 Public License v3.0, not MIT. Its full license text and attribution are in
 LICENSES/GPL-3.0.txt and LICENSES/tbblue_loader-NOTICE.md.
 

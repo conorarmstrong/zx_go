@@ -332,10 +332,11 @@ func WireJoystickMode(d *nextregs.Dispatcher, set60 func(bool)) {
 // Read returns "00000" & nr_11_video_timing (bits 7:3 = 0).
 // Writes outside config mode are silently ignored.
 //
-// (The g_video_inc = "10" branch in the VHDL is a synthesis-time
-// generic gating a special case for issue-2-only boards; we don't
-// model that — it would just substitute "00" & wr_dat(0) for the
-// stored timing field in some configurations.)
+// This is the VGA build of an issue 2/3 board, which NR$0F says we are. The
+// 30205 branch gained HDMI v3 paths (five mode bits, bit 7 to write outside
+// config mode) for issue 4 and 5 boards (g_board_issue >= 2) on 2026-11-15 and
+// the issue 2/3 HDMI build (g_video_inc bit 1) a month later; neither is
+// modelled.
 func WireVideoTiming(d *nextregs.Dispatcher, mem ConfigModeReader) {
 	d.SetOnWrite(0x11, func(disp *nextregs.Dispatcher, val byte) {
 		if mem != nil && !mem.ConfigModeActive() {

@@ -1,6 +1,8 @@
 package install
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 
 	"github.com/conorarmstrong/zx_go/pkg/roms"
@@ -21,6 +23,12 @@ func TestBundledFPGALoaderFallback(t *testing.T) {
 	}
 	if len(emb) != 8192 {
 		t.Errorf("embedded loader size = %d, want 8192", len(emb))
+	}
+	// It is the upstream file, unmodified: LICENSES/tbblue_loader-NOTICE.md
+	// says so and gives this digest.
+	const upstream = "33f04fd104eb428eff1afe18854e3fc232019a20948ce8efed01f04f1196d815"
+	if sum := sha256.Sum256(emb); hex.EncodeToString(sum[:]) != upstream {
+		t.Errorf("embedded loader SHA-256 = %x, want boot-30204.bin's %s", sum, upstream)
 	}
 
 	// LoadROM(FPGABootROM) falls back to the embedded copy.

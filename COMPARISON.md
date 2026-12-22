@@ -41,7 +41,7 @@ Columns: **zx_go** · **CSpect** · **ZEsarUX** · **MAME** (`tbblue` driver).
 | Implementation language | Go | C# / .NET | C | C++ |
 | Cost | Free | "Name your price" | Free | Free |
 
-¹ Project code is MIT; the bundled FPGA boot ROM (`tbblue_loader.rom`) is GPLv3.
+¹ Project code is MIT; the bundled FPGA boot ROM (`tbblue_loader_30205.rom`) is GPLv3.
 The licensed NextZXOS system ROMs are **not** bundled — see §6.
 ² CSpect is a closed-source personal "devkit"; the author states there is no
 support and that redistribution is not permitted.

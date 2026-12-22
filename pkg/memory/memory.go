@@ -184,11 +184,10 @@ type Memory struct {
 	// their ROM is overlaying the memory map.
 	PagingFrozen bool
 
-	// fpgaBootROM is the 8 KB Spectrum Next FPGA bootrom (typically
-	// tbblue_loader.rom). When fpgaBootROMActive is true, reads in
-	// $0000-$3FFF read from this slice (mirrored — bootrom byte
-	// offset is addr % 8192), bypassing the normal ROM-bank /
-	// divMMC overlay paths. Writes are ignored.
+	// fpgaBootROM is the 8 KB Spectrum Next FPGA bootrom (install.BootCore).
+	// When fpgaBootROMActive is true, reads in $0000-$1FFF come from
+	// this slice, bypassing the normal ROM-bank / divMMC overlay
+	// paths; without fpgaBootROMLowOnly, $2000-$3FFF mirrors it.
 	//
 	// The bootrom mode clears when NextReg $03 (machine type) is
 	// written by the loader after it has loaded the firmware
@@ -1474,8 +1473,9 @@ func (m *Memory) Read(addr uint16) byte {
 // 16K-slot dispatch.
 func (m *Memory) readValue(addr uint16) byte {
 	if m.currentModel == roms.ModelNext {
-		// FPGA bootrom mode: $0000-$3FFF reads come from the
-		// 8 KB loader image mirrored. Bootrom mode predates all
+		// FPGA bootrom mode: $0000-$1FFF reads come from the 8 KB
+		// loader image, mirrored at $2000-$3FFF on core 3.02.03
+		// (fpgaBootROMLowOnly false). Bootrom mode predates all
 		// the other ModelNext paging machinery (it's what runs
 		// before the user-selectable machine personality is
 		// installed), so it short-circuits everything else.

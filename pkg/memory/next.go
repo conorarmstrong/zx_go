@@ -367,8 +367,8 @@ func (m *Memory) GetROMBank() int {
 // SetFPGABootROM installs the Spectrum Next FPGA bootrom image
 // and enables bootrom mode. While active, reads at $0000-$3FFF
 // come from the supplied 8 KB image (mirrored), bypassing all
-// other ROM/RAM/divMMC dispatch. Writes to $0000-$3FFF are
-// dropped. Cleared by ClearFPGABootROM, typically wired to the
+// other ROM/RAM/divMMC dispatch; SetFPGABootROMLowOnly narrows
+// that to $0000-$1FFF. Cleared by ClearFPGABootROM, typically wired to the
 // NextReg $03 OnWrite handler. Passing rom=nil clears the mode.
 //
 // This models the real Spectrum Next behaviour: at FPGA power-

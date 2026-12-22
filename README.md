@@ -182,7 +182,7 @@ Most emulators treat the Next as a fast 128K with extra registers. **zx_go emula
 
 The classic modes need nothing — their ROMs are embedded. The Next needs two **licensed** ROMs (`enNextZX.rom`, `enNxtmmc.rom`) that can't be bundled, plus SD-card content.
 
-**The easy way:** pick **Machine → ZX Spectrum Next**. If the ROMs aren't installed, zx_go offers to **download them for you** from the official [Spectrum Next distribution](https://www.specnext.com/latestdistro/), installs the SD content, and boots straight in. The GPLv3 FPGA loader (`tbblue_loader.rom`) ships embedded, so there's nothing else to fetch.
+**The easy way:** pick **Machine → ZX Spectrum Next**. If the ROMs aren't installed, zx_go offers to **download them for you** from the official [Spectrum Next distribution](https://www.specnext.com/latestdistro/), installs the SD content, and boots straight in. The GPLv3 FPGA loader (`tbblue_loader_30205.rom`) ships embedded, so there's nothing else to fetch.
 
 > ⚠️ **Version match:** install the Next ROMs from the **same distro** as your SD-card content — NextZXOS traps on a version mismatch. The install dialog cross-checks and warns you.
 
@@ -337,11 +337,11 @@ pkg/
   machinestate/  screendiff/   Whole-machine state capture; screen-comparison verdicts
   roms/  config/  trace/  zxlog/  version/   ROMs, settings, tracing, logging, version
 docs/             Per-subsystem documentation
-LICENSES/         GPLv3 text + NOTICE for the embedded tbblue_loader.rom
+LICENSES/         GPLv3 text + NOTICE for the embedded tbblue_loader_30205.rom
 ```
 
 ---
 
 ## License
 
-**MIT** — see [LICENSE](LICENSE). The bundled FPGA loader (`pkg/roms/data/tbblue_loader.rom`, embedded) is **GPLv3**; see [`LICENSES/tbblue_loader-NOTICE.md`](LICENSES/tbblue_loader-NOTICE.md). The NextZXOS system ROMs are licensed (Amstrad/Sky) and are **not** bundled — they're downloaded on first run.
+**MIT** — see [LICENSE](LICENSE). The bundled FPGA loader (`pkg/roms/data/tbblue_loader_30205.rom`, embedded) is **GPLv3**; see [`LICENSES/tbblue_loader-NOTICE.md`](LICENSES/tbblue_loader-NOTICE.md). The NextZXOS system ROMs are licensed (Amstrad/Sky) and are **not** bundled — they're downloaded on first run.

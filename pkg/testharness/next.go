@@ -176,13 +176,13 @@ func newNext() (*Harness, error) {
 	cpu.AddPreFetchHook("divmmc", pager.Step)
 	u.SetNextDivMMC(pager)
 
-	if os.Getenv("ZX_GO_SKIP_FPGA_BOOTROM") == "" {
-		// Disk-only: the harness boots the FPGA chain only with a
-		// genuinely-installed loader (the boot-integration tests),
-		// NOT the bundled GPL fallback — so video/unit tests that
-		// don't install ROMs keep their hand-set state.
+	if divROM != nil && os.Getenv("ZX_GO_SKIP_FPGA_BOOTROM") == "" {
+		// The harness boots the FPGA chain only on a genuine install,
+		// which has the divMMC ROM (the boot-integration tests). The
+		// loader itself is bundled, so it cannot be the test: video/unit
+		// tests that install a stub ROM keep their hand-set state.
 		loader, lowOnly := install.BootCore()
-		fpgaROM, err := install.LoadInstalledROM(loader)
+		fpgaROM, err := install.LoadROM(loader)
 		if err == nil {
 			mem.SetFPGABootROM(fpgaROM)
 			mem.SetFPGABootROMLowOnly(lowOnly)
