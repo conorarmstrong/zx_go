@@ -37,6 +37,9 @@ func (d *remoteDebugger) cmdXref(args []string) string {
 	if err != nil {
 		return "ERR " + err.Error()
 	}
+	if d.emu.ula == nil {
+		return errNoULA
+	}
 	hits := []xrefHit{}
 	// Scan each NextZXOS ROM bank (4 × 16 KB).
 	for bank := 0; bank < 4; bank++ {

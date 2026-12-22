@@ -4,6 +4,90 @@ All notable changes to this project are documented here. Format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project targets [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.15.0]
+
+**A review release: snapshots keep their machine and sound, unsaved disks are protected, and many crashes on the SAM, ZX80 and ZX81 are gone.**
+
+v1.14.1 below was never published as a release of its own; this one includes it.
+
+### Security
+
+- **The telnet debugger listens on this computer only.** `--debugger-port`
+  opened its unauthenticated port on every network interface, although the
+  documentation said `localhost`. Anyone on the network could drive the machine
+  and read files through `load-bin`. To reach it from another computer, use an
+  SSH tunnel.
+
+### Added
+
+- **Unsaved disks ask first.** Quitting, switching machine, ejecting
+  or replacing a disk asks before discarding what the guest wrote to an Opus
+  disk, a +3 disk or a Microdrive cartridge. Only ejecting an Opus disk used to.
+- **Emulator → Mute Sound.** A WAV recording in progress keeps the sound.
+- **The title bar reports.** It shows "(Paused)" while the machine is stopped,
+  and F2 and F4 say whether they worked. Their failures only went to the log.
+- **TZX call, return, select, emulation info and embedded snapshot blocks.**
+  Any of them silently ended the tape there.
+
+### Changed
+
+- **Snapshots go to the machine they were taken on.** `.szx` and `.z80` files
+  record it, so a +3, +2A or Pentagon snapshot loads on that model instead of
+  as a 128K. One the current machine can run stays on it.
+- **An RZX session ends when the machine changes.** A reset, a machine switch,
+  a load or closing the window stops a playback, which used to go on feeding
+  its input to the new program, and saves a recording, which used to be lost.
+  Opening a recording moves to the machine it needs.
+- **Load ROM accepts 16 KB files only.** An 8 KB one was reported as loaded and
+  was not.
+- **`--sam --headless` refuses flags it cannot honour** instead of ignoring
+  them.
+
+### Fixed
+
+- **Snapshots carry the AY.** Music resumed silent after loading a `.z80` or
+  `.szx`, and the previous program's last note kept sounding under a new one.
+- Version 2 `.z80` files from a +3, +2, +2A or Pentagon loaded as a 48K.
+- A 48K snapshot loaded after a 128K title that had locked paging got the wrong
+  bank at $C000.
+- F4 put a 128K state into a 48K, which then crashed. It is refused.
+- Saving a snapshot, disk, cartridge or recording over an existing file could
+  destroy the old one if the write failed. A failed save now leaves it alone.
+- Saving a snapshot without typing an extension failed, and a successful save
+  was reported as "Unknown snapshot".
+- **SAM Coupé, ZX80 and ZX81 crashes.** The tape, tape browser and WAV items in
+  the File menu, and several debugger commands and headless flags, took the
+  emulator down on these machines.
+- **ZX80 and ZX81 hung after F4 or a rewind.** Their display timing was not part
+  of the saved state. States saved by earlier versions are refused.
+- Breakpoints never fired on the ZX80 and ZX81.
+- After visiting the ZX80, ZX81 or SAM Coupé, the Kempston joystick and the fast
+  tape load stopped working, a mounted Opus disk did nothing, and the telnet
+  debugger went dead. Reaching the Next that way left it without 50/60 Hz
+  switching or `.nex` loading.
+- Visiting a machine that cannot take a peripheral erased the saved setting for
+  it. The peripherals now come back with the machine.
+- A Beta Disk fitted on the 48K stopped working on the 128K and Pentagon. An
+  Opus Discovery or Interface 1 stayed over the ROM of machines it does not fit.
+- `--trd` did not boot its disk when a DISCiPLE, Multiface or Interface 1 was
+  enabled in the settings. A TR-DOS boot now inhibits the DISCiPLE until the
+  next reset, as its inhibit button does.
+- A key held on the SAM Coupé when the window lost focus stayed down.
+- Leaving the Next and coming back dropped everything written to the SD card.
+- **TZX timing.** A block with no pause was followed by a second of silence, and
+  a tape that opened with a loop or jump skipped it. Jumps counted only the
+  blocks that play.
+- esxDOS create modes were decoded as separate bits in folder mode, so saving
+  over an existing file failed.
+- A failed SD card write was reported to the guest as accepted.
+- A cancelled or failed ROM download could leave a truncated ROM installed.
+- Saved +3 disks marked data CRC errors incompletely.
+- Debugger: `step` on a running machine stopped it for good; `cont-until` and
+  `bp-first-entry` stuck on the current breakpoint; a busy port with
+  `--debugger-pause-at-start` ran nothing and reported success; undocumented
+  IX/IY half-register instructions put the disassembly out of step.
+- `make test` timed out once the Next ROMs were installed.
+
 ## [v1.14.1]
 
 **A TR-DOS disk boots itself when it goes into drive A.**

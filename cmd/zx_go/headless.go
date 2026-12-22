@@ -144,6 +144,10 @@ func runHeadless(f *cliFlags) {
 	// Remote-debugger TCP server (ZRCP-style). Hooks the CPU's
 	// BreakpointCheck and gates ExecuteFrame via WaitIfPaused.
 	rdbg := newRemoteDebugger(emu, f.debuggerPort, f.debuggerPauseAtStart, f.debuggerHistory, f.debuggerHistoryWide)
+	// A script that asked for the debugger must not run on without it.
+	if f.debuggerPort > 0 && rdbg == nil {
+		os.Exit(1)
+	}
 	// Publish the debugger on the emulator so hooks created during wiring
 	// (e.g. the SD-card command logger's `break-on-sd` check, which reads
 	// e.rdbg live) reach this instance. Without this, e.rdbg stays nil in
@@ -272,8 +276,10 @@ func runHeadless(f *cliFlags) {
 			var tdbFrame int
 			tdbFramePtr = &tdbFrame
 			var dmcPager *divmmc.Pager
-			if p, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok {
-				dmcPager = p
+			if emu.ula != nil {
+				if p, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok {
+					dmcPager = p
+				}
 			}
 			emu.cpu.AddPreFetchHook("trace-db", func(pc uint16) {
 				p7, p1, _ := emu.mem.GetPortState()
@@ -358,8 +364,10 @@ func runHeadless(f *cliFlags) {
 	}
 	if os.Getenv("ZX_GO_NAV_TRACE") != "" {
 		var navPager *divmmc.Pager
-		if p, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok {
-			navPager = p
+		if emu.ula != nil {
+			if p, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok {
+				navPager = p
+			}
 		}
 		emu.cpu.AddPreFetchHook("nav-trace", func(pc uint16) {
 			// Self-arm on the configured PC once the nav is ready to launch.
@@ -427,17 +435,19 @@ func runHeadless(f *cliFlags) {
 			} else {
 				emu.mem.SetRAMReadHook(func(bank int, addr uint16, val byte) { rtape.onRead(bank, addr, val) })
 				// Chain port writes into the tape (keep any prior tracer).
-				priorTracer := emu.ula.GetPortTracer()
-				emu.ula.SetPortTracer(func(addr uint16, val byte, write, handled bool) {
-					if priorTracer != nil {
-						priorTracer(addr, val, write, handled)
-					}
-					if write {
-						rtape.onPortWrite(addr, val)
-					} else {
-						rtape.onPortRead(addr, val)
-					}
-				})
+				if emu.ula != nil {
+					priorTracer := emu.ula.GetPortTracer()
+					emu.ula.SetPortTracer(func(addr uint16, val byte, write, handled bool) {
+						if priorTracer != nil {
+							priorTracer(addr, val, write, handled)
+						}
+						if write {
+							rtape.onPortWrite(addr, val)
+						} else {
+							rtape.onPortRead(addr, val)
+						}
+					})
+				}
 			}
 			defer func() { rtape.flush(); _ = fobj.Close() }()
 			slog.Info("read-tape recording", "path", f.readTape, "all", f.readTapeAll,

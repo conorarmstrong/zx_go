@@ -20,7 +20,10 @@ package microdrive
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
+
+	"github.com/conorarmstrong/zx_go/pkg/atomicfile"
 )
 
 // Block-layout constants — match libspectrum.h.in:924-931.
@@ -333,5 +336,8 @@ func (c *Cartridge) Write() []byte {
 
 // WriteFile serialises the cartridge to disk at the given path.
 func (c *Cartridge) WriteFile(path string) error {
-	return os.WriteFile(path, c.Write(), 0644)
+	return atomicfile.Write(path, 0o644, func(w io.Writer) error {
+		_, err := w.Write(c.Write())
+		return err
+	})
 }

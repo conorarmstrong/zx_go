@@ -623,8 +623,8 @@ func (c *Card) handleWriteBlockStart(lba uint32) {
 
 // handleWriteByte accumulates bytes during a CMD24 write phase.
 // State: first we wait for the 0xFE data token, then collect 512
-// data bytes + 2 CRC bytes, then respond with a data-accepted
-// token (0x05) and a "not busy" 0xFF byte.
+// data bytes + 2 CRC bytes, then respond with a data response
+// token and a "not busy" 0xFF byte.
 func (c *Card) handleWriteByte(val byte) {
 	// First 4 bytes of writeBuf hold the LBA we set up at start.
 	// After that, byte 4 is the token slot; we look for 0xFE.
@@ -647,14 +647,20 @@ func (c *Card) handleWriteByte(val byte) {
 			uint32(c.writeBuf[2])<<8 |
 			uint32(c.writeBuf[3])
 		data := c.writeBuf[5 : 5+512]
-		if c.src != nil {
-			_ = c.src.WriteBlock(lba, data)
-		}
+		response := c.commitBlock(lba, data)
 		c.writeMode = false
 		c.writeBuf = nil
-		// Data-accepted token = 0x05 (lower 5 bits = 00010 wrapped).
-		c.rxQueue = append(c.rxQueue, 0x05, 0xFF)
+		c.rxQueue = append(c.rxQueue, response, 0xFF)
 	}
+}
+
+// commitBlock writes one block and returns the SD data response token:
+// $05 data accepted, $0D write error.
+func (c *Card) commitBlock(lba uint32, data []byte) byte {
+	if c.src != nil && c.src.WriteBlock(lba, data) != nil {
+		return 0x0D
+	}
+	return 0x05
 }
 
 // handleWriteMultiBlockStart begins a CMD25 multi-block write. The
@@ -675,8 +681,7 @@ func (c *Card) handleWriteMultiBlockStart(lba uint32) {
 // Between blocks it waits for a 0xFC (start next block) or 0xFD
 // (stop transmission) token, ignoring 0xFF idle bytes. While
 // collecting it accumulates 512 data + 2 CRC, commits the block to
-// the next LBA, and emits a data-accepted token (0x05) + not-busy
-// (0xFF).
+// the next LBA, and emits a data response + not-busy (0xFF).
 func (c *Card) handleMultiWriteByte(val byte) {
 	if !c.multiWriteCollecting {
 		switch val {
@@ -699,14 +704,12 @@ func (c *Card) handleMultiWriteByte(val byte) {
 	}
 	c.writeBuf = append(c.writeBuf, val)
 	if len(c.writeBuf) >= 512+2 { // 512 data + 2 CRC
-		if c.src != nil {
-			_ = c.src.WriteBlock(c.multiWriteLBA, c.writeBuf[:512])
-		}
+		response := c.commitBlock(c.multiWriteLBA, c.writeBuf[:512])
 		c.multiWriteLBA++
 		c.multiWriteCollecting = false
 		c.writeBuf = c.writeBuf[:0]
-		// Data-accepted token (0x05) + one not-busy byte.
-		c.rxQueue = append(c.rxQueue, 0x05, 0xFF)
+		// Data response + one not-busy byte.
+		c.rxQueue = append(c.rxQueue, response, 0xFF)
 	}
 }
 

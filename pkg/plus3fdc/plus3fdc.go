@@ -3,9 +3,12 @@ package plus3fdc
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/conorarmstrong/zx_go/pkg/atomicfile"
 )
 
 // Plus3FDC is the +3 / +2A floppy disk controller peripheral. It wraps a
@@ -77,12 +80,23 @@ func (p *Plus3FDC) EjectDisk(drive int) {
 // SaveDisk serialises the disk in the given drive back to a file on
 // host disk. Fails if no disk is currently mounted.
 func (p *Plus3FDC) SaveDisk(drive int, path string) error {
-	data, err := p.fdc.serializeDisk(drive)
+	data, unsaved, err := p.fdc.serializeDisk(drive)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	err = atomicfile.Write(path, 0o644, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+	if err != nil && unsaved != nil {
+		p.fdc.markUnsaved(unsaved)
+	}
+	return err
 }
+
+// DiskModified reports whether the guest has written or formatted the disk in
+// the drive since it was loaded or last saved.
+func (p *Plus3FDC) DiskModified(drive int) bool { return p.fdc.diskModified(drive) }
 
 // SetWriteProtect toggles the per-drive write-protect flag.
 func (p *Plus3FDC) SetWriteProtect(drive int, wp bool) {

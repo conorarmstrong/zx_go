@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"os"
+	"io"
+
+	"github.com/conorarmstrong/zx_go/pkg/atomicfile"
 )
 
 // SaveDSK serialises the in-memory Disk back to an EDSK file on disk.
@@ -17,7 +19,14 @@ func (d *Disk) SaveDSK(path string) error {
 	if err != nil {
 		return fmt.Errorf("serialise DSK: %w", err)
 	}
-	return os.WriteFile(path, data, 0o644)
+	err = atomicfile.Write(path, 0o644, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+	if err == nil {
+		d.clearModified()
+	}
+	return err
 }
 
 // SerializeDSK returns the EDSK bytes for this disk. Each track's
@@ -199,7 +208,8 @@ func extractTrackSectors(t *Track) ([]sectorOut, error) {
 			storedHi := t.data[dataStart+length]
 			storedLo := t.data[dataStart+length+1]
 			if storedHi != byte(crc>>8) || storedLo != byte(crc&0xFF) {
-				st2 |= 0x20 // Data error in data field
+				st1 |= 0x20 // DE: the uPD765 sets it for either field
+				st2 |= 0x20 // DD: and this one says it was the data field
 			}
 		}
 		if deleted {

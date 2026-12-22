@@ -26,9 +26,7 @@ import (
 type Mount interface {
 	// Open opens a file at the given esxDOS-style path. The flags
 	// follow esxDOS conventions: bit 0 = read, bit 1 = write,
-	// bit 2 = create, bit 3 = exclusive, bit 4 = truncate, etc.
-	// HostDir honours bits 0 (read) and 1 (write); the rest are
-	// accepted and either implied or ignored.
+	// bits 2-3 = create mode. Other bits are ignored.
 	Open(path string, flags byte) (Handle, error)
 
 	// OpenDir opens a directory for enumeration via Handle.NextEntry.
@@ -144,8 +142,8 @@ func (m *HostDir) resolve(esxPath string) (string, error) {
 }
 
 // Open opens a file under the mount root. esxDOS flags: bit 0 =
-// read, bit 1 = write, bit 2 = create (if missing), bit 4 =
-// truncate.
+// read, bit 1 = write, bits 2-3 = create mode ($00 open existing,
+// $04 create new, $08 open or create, $0C create or truncate).
 func (m *HostDir) Open(esxPath string, flags byte) (Handle, error) {
 	host, err := m.resolve(esxPath)
 	if err != nil {
@@ -162,17 +160,14 @@ func (m *HostDir) Open(esxPath string, flags byte) (Handle, error) {
 	default:
 		osFlags = os.O_RDONLY
 	}
-	if flags&0x04 != 0 {
+	// The create mode is a 2-bit field, not independent bits.
+	switch flags & 0x0C {
+	case 0x04: // create new: fail if it exists
+		osFlags |= os.O_CREATE | os.O_EXCL
+	case 0x08: // open or create
 		osFlags |= os.O_CREATE
-	}
-	// Bit 3 = exclusive open: fail if file already exists. Only
-	// meaningful in combination with O_CREATE; on its own esxDOS
-	// docs say it's a no-op.
-	if flags&0x08 != 0 {
-		osFlags |= os.O_EXCL
-	}
-	if flags&0x10 != 0 {
-		osFlags |= os.O_TRUNC
+	case 0x0C: // create or truncate
+		osFlags |= os.O_CREATE | os.O_TRUNC
 	}
 	f, err := os.OpenFile(host, osFlags, 0644)
 	if err != nil {

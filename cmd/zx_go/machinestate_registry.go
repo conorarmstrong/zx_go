@@ -51,6 +51,8 @@ func (e *emulator) stateRegistry() *machinestate.Registry {
 	// generate video from the CPU.
 	registerDevices(r, e.cpu, e.mem, e.kbd, e.ula, e.speccyDAC)
 	registerDevices(r, videoModeDevice{e})
+	// The ZX80/ZX81 keep their line clock and picture outside the CPU.
+	registerDevices(r, e.zx8x)
 
 	// AY. On the Next the TurboSound engine is the device: it owns all three
 	// generators plus the $FFFD chip selection and the NextReg $06 reset, and

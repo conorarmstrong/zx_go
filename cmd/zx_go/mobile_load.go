@@ -65,9 +65,8 @@ func readMobileFile(path string) (*mobileFile, error) {
 
 // model returns the machine the file must run on, given the current one. It
 // keeps the current machine whenever that can run the file, matching the
-// desktop File -> Open rules: a 128K snapshot moves 48K and +2A/+3 to a stock
-// 128K (no paging, or a different paging scheme), and Spectrum files move a
-// ZX80/ZX81 to a 48K.
+// desktop File -> Open rules: snapshots choose through Snapshot.ModelFor, and
+// tapes move a ZX80/ZX81 to a 48K.
 func (f *mobileFile) model(current roms.SpectrumModel) roms.SpectrumModel {
 	switch f.kind {
 	case "zx81":
@@ -75,12 +74,8 @@ func (f *mobileFile) model(current roms.SpectrumModel) roms.SpectrumModel {
 	case "zx80":
 		return roms.ModelZX80
 	}
-	if f.kind == "snapshot" && f.snap.Memory.Is128K {
-		switch current {
-		case roms.Model48K, roms.ModelPlus2A, roms.ModelPlus3, roms.ModelZX80, roms.ModelZX81:
-			return roms.Model128K
-		}
-		return current
+	if f.kind == "snapshot" {
+		return f.snap.ModelFor(current)
 	}
 	if isZX8x(current) {
 		return roms.Model48K

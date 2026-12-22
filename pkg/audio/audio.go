@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/hajimehoshi/oto/v2"
 )
@@ -137,6 +138,15 @@ type AudioSystem struct {
 	recSamples uint64
 	recScratch []byte
 }
+
+// outputMuted silences the host audio output. There is one output per process
+// (see sharedAudioContext), so this is process-wide and outlives the
+// AudioSystem of any one machine.
+var outputMuted atomic.Bool
+
+// SetMuted silences or restores the host audio output. A WAV recording in
+// progress keeps the sound.
+func SetMuted(on bool) { outputMuted.Store(on) }
 
 // audioReader implements io.Reader on the oto playback goroutine.
 type audioReader struct {
@@ -424,6 +434,9 @@ func (ar *audioReader) Read(p []byte) (n int, err error) {
 	// Step 3: WAV recording — append the mix before the keep-alive dither, so
 	// captures stay clean for diagnostics.
 	ar.audioSys.writeRecording(mixBuf)
+	if outputMuted.Load() {
+		clear(mixBuf)
+	}
 
 	// Step 3.5: keep-alive dither — a sub-audible noise floor that stops the
 	// host audio amp powering down during silence and popping on the next

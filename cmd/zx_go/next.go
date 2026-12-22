@@ -1680,6 +1680,7 @@ func wireNextSubsystems(e *emulator) error {
 					"label", info.VolumeLabel)
 			}
 			src, _ := sdcard.NewImageSource(raw, false)
+			src = e.keepWrittenSD(imgPath, src)
 			// Expose the live in-memory SD image so File->Open .nex can
 			// import a copy into it (confirmImportNex) — the guest reads
 			// the same backing bytes. This is required for .nex loading to
@@ -1742,6 +1743,7 @@ func wireNextSubsystems(e *emulator) error {
 			slog.Warn("next: SD card image build failed; booting without SD card", "root", root, "err", err)
 		} else {
 			src, _ := sdcard.NewImageSource(img, false)
+			src = e.keepWrittenSD(root, src)
 			// Expose the live in-memory FAT32 image (built from the host
 			// directory) so File->Open .nex can import into it — the guest
 			// reads the same backing bytes. Without this, folder mode (the
@@ -2033,6 +2035,18 @@ func disableClassicBusPeripherals(e *emulator) {
 	}
 	e.cpu.PreFetchHook = nil
 	e.cpu.PostFetchHook = nil
+}
+
+// keepWrittenSD returns the card to insert for the host file or folder at
+// path: the one already in the machine if the guest has written to it, else
+// fresh. Guest writes live in memory until exit, so rebuilding the card from
+// the host each time the user came back to the Next threw them away.
+func (e *emulator) keepWrittenSD(path string, fresh *sdcard.ImageSource) *sdcard.ImageSource {
+	if e.sdHostPath == path && e.sdImageSrc != nil && e.sdImageSrc.Dirty() {
+		return e.sdImageSrc
+	}
+	e.sdHostPath = path
+	return fresh
 }
 
 func unwireNextSubsystems(e *emulator) {

@@ -212,6 +212,9 @@ func (d *remoteDebugger) cmdWatchPort(args []string) string {
 		b := byte(v & 0xFF)
 		spec.matchVal = &b
 	}
+	if d.emu.ula == nil {
+		return errNoULA
+	}
 	d.portWatches.add(spec)
 	d.ensurePortWatchHook()
 	mode := "halt"

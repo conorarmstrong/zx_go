@@ -1,6 +1,7 @@
 package web
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -267,5 +268,22 @@ func TestLoad128KSnapshotOn48KIsRefused(t *testing.T) {
 	b := append(sna48(), make([]byte, snapshot.SNA128K_SIZE-len(sna48()))...)
 	if err := m.LoadFile("test.sna", b); err == nil {
 		t.Fatal("a 128K snapshot loaded on a 48K machine without an error")
+	}
+}
+
+// A +3 snapshot pages through $1FFD, which a 128K does not have.
+func TestLoadPlus3SnapshotOn128KIsRefused(t *testing.T) {
+	s := snapshot.New()
+	s.Memory.Is128K, s.Memory.Machine = true, snapshot.MachinePlus3
+	b, err := s.SaveBytes(snapshot.FormatSZX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = newMachine(t, roms.Model128K).LoadFile("test.szx", b)
+	if err == nil || !strings.Contains(err.Error(), "+3") {
+		t.Errorf("err = %v, want one naming the +3", err)
+	}
+	if err := newMachine(t, roms.ModelPlus3).LoadFile("test.szx", b); err != nil {
+		t.Errorf("on a +3: %v", err)
 	}
 }

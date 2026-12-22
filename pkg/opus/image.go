@@ -87,6 +87,9 @@ func (img *Image) WriteSector(track, sector int, buf []byte) error {
 // loaded.
 func (img *Image) Modified() bool { return img.modified }
 
+// MarkSaved records that the image's contents have been written out.
+func (img *Image) MarkSaved() { img.modified = false }
+
 // Bytes returns a copy of the whole image, ready to write back to a .opd file.
 func (img *Image) Bytes() []byte {
 	out := make([]byte, len(img.Data))

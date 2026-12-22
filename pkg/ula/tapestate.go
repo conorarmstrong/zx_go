@@ -15,7 +15,8 @@ import (
 // error". Everything that decides the next edge is here — which block the
 // cursor is on, how far into that block's pulse train it is, when the last edge
 // fired and against which clock, the EAR level that edge left behind, whether
-// the block's bytes are already off the tape, and any TZX loop still open.
+// the block's bytes are already off the tape, and any TZX loop or call still
+// open.
 //
 // # Where the line is drawn, and why
 //
@@ -57,6 +58,11 @@ type tapeState struct {
 
 	// Open TZX counted loops, outermost first.
 	LoopStack []stateLoopFrame
+
+	// The open TZX call. Absent from older captures, which decode as zero:
+	// no call open.
+	CallAt   int
+	CallNext int
 }
 
 // stateLoopFrame mirrors the unexported tapeLoopFrame: gob would silently drop
@@ -85,6 +91,9 @@ func (tp *TapePlayer) SaveState() []byte {
 		DataConsumed: tp.dataConsumed,
 
 		LoopStack: saveLoopFrames(tp.loopStack),
+
+		CallAt:   tp.callAt,
+		CallNext: tp.callNext,
 	}
 	tp.mu.Unlock()
 
@@ -122,6 +131,7 @@ func (tp *TapePlayer) LoadState(b []byte) error {
 	tp.dataConsumed = s.DataConsumed
 
 	tp.loopStack = loadLoopFrames(s.LoopStack)
+	tp.callAt, tp.callNext = s.CallAt, s.CallNext
 
 	// Rebuild the derived pulse train for the block the cursor is on. Update
 	// only regenerates when it crosses a block boundary, so restoring pulseIdx

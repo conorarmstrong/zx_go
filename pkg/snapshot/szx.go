@@ -120,20 +120,24 @@ func (s *Snapshot) loadSZX(file io.Reader) error {
 
 	// Set machine type based on machine ID
 	switch header.MachineID {
-	case ZXSTMID_16K, ZXSTMID_48K, ZXSTMID_NTSC48K:
-		s.Memory.Is128K = false
-	case ZXSTMID_128K, ZXSTMID_PLUS2, ZXSTMID_PLUS2A, ZXSTMID_PLUS3,
-		ZXSTMID_PLUS3E, ZXSTMID_128KE,
-		ZXSTMID_PENTAGON128, ZXSTMID_PENTAGON512, ZXSTMID_PENTAGON1024,
-		ZXSTMID_SCORPION, ZXSTMID_SE:
-		// Every one of these pages banks 0-7 through port $7FFD the way a
-		// 128K does, whatever else it adds on top. Falling through to the
-		// 48K default placed only banks 5/2/0 and left paging off, so a
-		// Pentagon or +3e snapshot from another emulator crashed on resume.
-		s.Memory.Is128K = true
+	case ZXSTMID_128K, ZXSTMID_128KE, ZXSTMID_SE:
+		s.Memory.Machine = Machine128K
+	case ZXSTMID_PLUS2:
+		s.Memory.Machine = MachinePlus2
+	case ZXSTMID_PLUS2A:
+		s.Memory.Machine = MachinePlus2A
+	case ZXSTMID_PLUS3, ZXSTMID_PLUS3E:
+		s.Memory.Machine = MachinePlus3
+	case ZXSTMID_PENTAGON128, ZXSTMID_PENTAGON512, ZXSTMID_PENTAGON1024, ZXSTMID_SCORPION:
+		s.Memory.Machine = MachinePentagon
 	default:
-		s.Memory.Is128K = false // Default to 48K for unknown machines
+		s.Memory.Machine = Machine48K // 16K, 48K, NTSC 48K and unknown machines
 	}
+	// Every other machine pages banks 0-7 through port $7FFD the way a 128K
+	// does, whatever else it adds on top. Falling through to the 48K default
+	// placed only banks 5/2/0 and left paging off, so a Pentagon or +3e
+	// snapshot from another emulator crashed on resume.
+	s.Memory.Is128K = s.Memory.Machine != Machine48K
 
 	// Process blocks
 	for {
@@ -175,13 +179,46 @@ func (s *Snapshot) loadSZX(file io.Reader) error {
 				return fmt.Errorf("failed to load RAM page: %w", err)
 			}
 
+		case ZXSTBID_AY:
+			if err := s.loadSZXAY(blockData); err != nil {
+				return fmt.Errorf("failed to load AY registers: %w", err)
+			}
+
 		default:
 			// Skip unknown blocks
 			continue
 		}
 	}
 
+	// $1FFD exists only on the +2A/+3, so a non-zero latch under a 128K ID
+	// can only have come from one. zx_go wrote its +3 files that way through
+	// v1.14.1.
+	if s.Memory.Machine == Machine128K && s.Memory.Port1FFD != 0 {
+		s.Memory.Machine = MachinePlus3
+	}
+
 	return nil
+}
+
+// loadSZXAY loads the sound chip block: flags, selected register, registers.
+func (s *Snapshot) loadSZXAY(data []byte) error {
+	if len(data) < 18 {
+		return fmt.Errorf("AY block too small: %d bytes", len(data))
+	}
+	s.AY.Present = true
+	s.AY.Selected = data[1] & 0x0F
+	copy(s.AY.Regs[:], data[2:18])
+	return nil
+}
+
+// saveSZXAY saves the sound chip block.
+func (s *Snapshot) saveSZXAY(file io.Writer) error {
+	blockHeader := szxBlockHeader{ID: [4]byte{'A', 'Y', 0, 0}, Size: 18}
+	if err := binary.Write(file, binary.LittleEndian, blockHeader); err != nil {
+		return err
+	}
+	_, err := file.Write(append([]byte{0, s.AY.Selected}, s.AY.Regs[:]...))
+	return err
 }
 
 // loadSZXZ80Regs loads Z80 CPU registers from SZX block
@@ -315,10 +352,19 @@ func (s *Snapshot) saveSZX(file io.Writer) error {
 	}
 
 	// Set machine ID based on our memory configuration
-	if s.Memory.Is128K {
-		header.MachineID = ZXSTMID_128K
-	} else {
+	switch {
+	case !s.Memory.Is128K:
 		header.MachineID = ZXSTMID_48K
+	case s.Memory.Machine == MachinePlus2:
+		header.MachineID = ZXSTMID_PLUS2
+	case s.Memory.Machine == MachinePlus2A:
+		header.MachineID = ZXSTMID_PLUS2A
+	case s.Memory.Machine == MachinePlus3:
+		header.MachineID = ZXSTMID_PLUS3
+	case s.Memory.Machine == MachinePentagon:
+		header.MachineID = ZXSTMID_PENTAGON128
+	default:
+		header.MachineID = ZXSTMID_128K
 	}
 
 	if err := binary.Write(file, binary.LittleEndian, header); err != nil {
@@ -333,6 +379,12 @@ func (s *Snapshot) saveSZX(file io.Writer) error {
 	// Write Spectrum registers block
 	if err := s.saveSZXSpecRegs(file); err != nil {
 		return fmt.Errorf("failed to write Spectrum registers: %w", err)
+	}
+
+	if s.AY.Present {
+		if err := s.saveSZXAY(file); err != nil {
+			return fmt.Errorf("failed to write AY registers: %w", err)
+		}
 	}
 
 	// Write RAM pages

@@ -87,6 +87,7 @@ func (e *emulator) autostartTape() bool {
 	if steps == nil {
 		return false
 	}
+	e.endRZXSessions()
 	e.coreMu.Lock()
 	defer e.coreMu.Unlock()
 	e.rebootLocked()

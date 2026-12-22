@@ -330,10 +330,12 @@ func (f *UPD765) SetSpeedlockEnabled(enabled bool) {
 }
 
 // serializeDisk returns the EDSK bytes for the disk mounted in the given
-// drive. The FDC lock is held for the whole walk of the track data so
-// this can't race a concurrent WriteData / FormatTrack call mutating the
-// same tracks from the CPU goroutine.
-func (f *UPD765) serializeDisk(drive int) ([]byte, error) {
+// drive and clears the disk's modified flag. unsaved is non-nil when there
+// were changes, for markUnsaved if the file write fails. The FDC lock is held
+// for the whole walk of the track data so this can't race a concurrent
+// WriteData / FormatTrack call mutating the same tracks from the CPU
+// goroutine; clearing under the same lock keeps any later write flagged.
+func (f *UPD765) serializeDisk(drive int) (data []byte, unsaved *Disk, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var d *Disk
@@ -341,9 +343,31 @@ func (f *UPD765) serializeDisk(drive int) ([]byte, error) {
 		d = f.disks[drive]
 	}
 	if d == nil {
-		return nil, fmt.Errorf("plus3fdc: drive %d has no disk", drive)
+		return nil, nil, fmt.Errorf("plus3fdc: drive %d has no disk", drive)
 	}
-	return d.SerializeDSK()
+	data, err = d.SerializeDSK()
+	if err != nil {
+		return nil, nil, err
+	}
+	if d.Modified() {
+		unsaved = d
+		d.clearModified()
+	}
+	return data, unsaved, nil
+}
+
+// diskModified reports whether the disk in the drive has unsaved writes.
+func (f *UPD765) diskModified(drive int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return drive >= 0 && drive < len(f.disks) && f.disks[drive] != nil && f.disks[drive].Modified()
+}
+
+// markUnsaved restores the flag after a save that failed.
+func (f *UPD765) markUnsaved(d *Disk) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d.formatted = true
 }
 
 // Reset returns the FDC to idle, dropping any in-flight command. The disk
@@ -1238,6 +1262,7 @@ func (f *UPD765) startSectorWrite(deleted bool) bool {
 	} else {
 		track.data[damPos] = dataMark
 	}
+	track.modified = true
 	// Clear the weak bitmap for the data region — a fresh write
 	// replaces the stored bytes with known-good data.
 	for i := loc.dataStart; i < loc.dataStart+loc.length; i++ {
@@ -1262,6 +1287,7 @@ func (f *UPD765) execWrite(b byte) {
 		return
 	}
 	f.ioTrack.data[f.ioPos] = b
+	f.ioTrack.modified = true // here too: a save can land mid-sector
 	f.ioPos++
 	f.ioCRC = crcUpdate(f.ioCRC, b)
 	if f.ioPos >= f.ioEnd {
@@ -1355,6 +1381,7 @@ func (f *UPD765) execWriteID() {
 		b.postindexAdd()
 		b.gap4Add()
 		d.Tracks[f.hd][cyl] = f.formatStaging
+		d.formatted = true
 		f.formatStaging = nil
 		f.formatDisk = nil
 		st0 := f.makeST0(icNormal)
@@ -1409,6 +1436,7 @@ func (f *UPD765) execWriteIDByte(b byte) {
 	// Tracks[head][cyl] pointing at whatever was there before.
 	if !f.formatFail && f.formatDisk != nil {
 		f.formatDisk.Tracks[f.formatHead][f.formatCyl] = staging
+		f.formatDisk.formatted = true
 	}
 
 	st1 := byte(0)

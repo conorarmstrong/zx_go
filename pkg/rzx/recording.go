@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
+	"io"
+
+	"github.com/conorarmstrong/zx_go/pkg/atomicfile"
 )
 
 // ErrNoActiveInput is returned when StoreFrame is called without a
@@ -275,14 +277,17 @@ func (r *Recording) Bytes(opts WriteOptions) ([]byte, error) {
 }
 
 // WriteFile serialises the recording and writes it to disk in one shot.
-// Convenience wrapper around Bytes + os.WriteFile so the caller doesn't
-// have to manage the buffer.
+// Convenience wrapper around Bytes so the caller doesn't have to manage
+// the buffer.
 func (r *Recording) WriteFile(path string, opts WriteOptions) error {
 	data, err := r.Bytes(opts)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	return atomicfile.Write(path, 0o644, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
 }
 
 // Rollback removes everything after the LAST snapshot block in the

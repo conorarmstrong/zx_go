@@ -48,6 +48,9 @@ type divMMCTraceState struct {
 // they were set at startup, this command clobbers them. Toggle off
 // then restart the process to restore env-var behaviour.
 func (d *remoteDebugger) cmdTraceDivMMCRAM(args []string) string {
+	if d.emu.ula == nil {
+		return errNoULA
+	}
 	pager, ok := d.emu.ula.NextDivMMC().(*divmmc.Pager)
 	if !ok || pager == nil {
 		return "ERR divMMC pager not wired (Spectrum Next mode only)"

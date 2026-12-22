@@ -77,6 +77,11 @@ func (e *emulator) mountTRD(drive int, path string) error {
 	if err != nil {
 		return err
 	}
+	if drive == 0 && e.betaSupported() {
+		e.endRZXSessions() // the disk boots, which resets the machine
+	}
+	e.coreMu.Lock()
+	defer e.coreMu.Unlock()
 	bd, err := e.ensureBeta()
 	if err != nil {
 		return err
@@ -92,8 +97,12 @@ func (e *emulator) mountTRD(drive int, path string) error {
 // boot switch on: 48 BASIC selected and the TR-DOS ROM paged over $0000. The
 // ROM pages itself out on its first fetch above $3FFF and back in through the
 // $3Dxx entry, so 48 BASIC must be the selected ROM for its calls to land.
+// The caller holds coreMu.
 func (e *emulator) bootTRDOS() {
-	e.reboot()
+	e.rebootLocked()
+	// The DISCiPLE wants the same ROM area and controller ports. Its inhibit
+	// button hands them over until the next ordinary reset.
+	e.peripherals.SetDiscipleInhibit(true)
 	if e.model != roms.Model48K {
 		p7, _, _ := e.mem.GetPortState()
 		e.mem.PageMemory(p7 | 0x10)

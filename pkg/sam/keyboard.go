@@ -111,7 +111,9 @@ func (k *Keyboard) ReleaseAll() {
 	defer k.mu.Unlock()
 	for i := range k.matrix {
 		k.matrix[i] = 0xFF
+		k.pulseMatrix[i] = 0xFF
 	}
+	k.pulseFrames = 0
 }
 
 // TypeRune overlays the SAM key combination for the typed host symbol r as a

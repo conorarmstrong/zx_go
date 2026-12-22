@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
+	"github.com/conorarmstrong/zx_go/pkg/atomicfile"
 	"github.com/conorarmstrong/zx_go/pkg/opus"
 	"github.com/conorarmstrong/zx_go/pkg/roms"
 )
@@ -58,6 +60,11 @@ func (e *emulator) mountOPD(drive int, path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if e.opus == nil && e.opusSupported() {
+		e.endRZXSessions() // fitting the interface resets the machine
+	}
+	e.coreMu.Lock()
+	defer e.coreMu.Unlock()
 	fresh := e.opus == nil
 	iface, err := e.ensureOpus()
 	if err != nil {
@@ -94,7 +101,14 @@ func (e *emulator) saveOPD(drive int, path string) error {
 	if img == nil {
 		return fmt.Errorf("opus drive %d is empty", drive+1)
 	}
-	return os.WriteFile(path, img.Bytes(), 0o644)
+	if err := atomicfile.Write(path, 0o644, func(w io.Writer) error {
+		_, err := w.Write(img.Bytes())
+		return err
+	}); err != nil {
+		return err
+	}
+	img.MarkSaved()
+	return nil
 }
 
 // ejectOPD removes the disk in the given Opus drive.

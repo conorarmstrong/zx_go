@@ -52,6 +52,6 @@ func (d *remoteDebugger) cmdContUntil(args []string) string {
 	d.contUntilCond.Store(&contUntilSpec{cond: cond, expr: expr})
 	// Resume execution (caller probably issued `pause` first via an
 	// implicit-pause read command).
-	d.paused.Store(false)
+	d.resume()
 	return fmt.Sprintf("OK cont-until %s; running", expr)
 }

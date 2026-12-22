@@ -46,6 +46,10 @@ type Machine struct {
 	baseT uint64 // CPU T-state at the start of the current frame
 	line  int    // scanlines elapsed this frame (INT/NMI clock)
 
+	// frameEnd is the T-state the current RunFrame ends at, kept so a frame
+	// stopped at a breakpoint is finished by the next call.
+	frameEnd uint64
+
 	front *image.RGBA // last fully-presented frame
 	prevR byte        // previous R, for the R-bit-6 INT edge
 }
@@ -113,25 +117,45 @@ func (m *Machine) onM1Fetch(pc uint16, op byte) byte {
 // Driving these from the step loop (not the M1 hook) means they still fire while
 // the CPU is halted, where no opcode is fetched.
 func (m *Machine) RunFrame() {
-	endT := m.CPU.Tstates() + FrameTStates
-	for m.CPU.Tstates() < endT {
-		// Border lines are paced by the NMI generator: one NMI per scanline.
-		t := m.CPU.Tstates()
-		for t-m.baseT >= uint64(m.line+1)*lineTStates {
-			m.line++
-			if m.nmiOn {
-				m.CPU.PendingNMI.Store(true)
+	if t := m.CPU.Tstates(); t >= m.frameEnd {
+		m.frameEnd = t + FrameTStates
+	}
+	for m.CPU.Tstates() < m.frameEnd {
+		m.clock()
+		if check := m.CPU.BreakpointCheck; check != nil {
+			// Take the interrupt first, so a breakpoint on its handler fires.
+			m.CPU.AcceptIRQ()
+			if !m.CPU.Halted && check(m.CPU.PC) {
+				return // the next call finishes this frame
 			}
 		}
-		// Maskable /INT follows NOT(R bit 6); request it on the falling edge.
-		// R advances during HALT, so this fires even while the display loop
-		// is halted waiting for the end-of-scanline INT.
-		if m.prevR&0x40 != 0 && m.CPU.R&0x40 == 0 {
-			m.CPU.IRQPending.Store(true)
-		}
-		m.prevR = m.CPU.R
 		m.CPU.StepInstructionWithIRQ()
 	}
+}
+
+// Step executes one instruction under the machine's line and interrupt clocks.
+func (m *Machine) Step() {
+	m.clock()
+	m.CPU.StepInstructionWithIRQ()
+}
+
+// clock raises the interrupts due before the next instruction.
+func (m *Machine) clock() {
+	// Border lines are paced by the NMI generator: one NMI per scanline.
+	t := m.CPU.Tstates()
+	for t-m.baseT >= uint64(m.line+1)*lineTStates {
+		m.line++
+		if m.nmiOn {
+			m.CPU.PendingNMI.Store(true)
+		}
+	}
+	// Maskable /INT follows NOT(R bit 6); request it on the falling edge.
+	// R advances during HALT, so this fires even while the display loop
+	// is halted waiting for the end-of-scanline INT.
+	if m.prevR&0x40 != 0 && m.CPU.R&0x40 == 0 {
+		m.CPU.IRQPending.Store(true)
+	}
+	m.prevR = m.CPU.R
 }
 
 // Reset restores the machine to its power-on state (the ROM re-initialises RAM
@@ -147,6 +171,7 @@ func (m *Machine) Reset() {
 	m.nmiOn = false
 	m.baseT = m.CPU.Tstates()
 	m.line = 0
+	m.frameEnd = 0
 	m.prevR = 0
 }
 

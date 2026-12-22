@@ -2129,8 +2129,10 @@ func (m *Memory) RestorePagingState(state *PagingState) {
 func (m *Memory) Restore48KPagingState() {
 	switch m.currentModel {
 	case roms.Model128K, roms.ModelPlus2, roms.ModelPentagon:
-		m.PageMemory(0x30) // ROM 1 (48 BASIC) + paging lock
+		m.PagingEnabled = true // as RestorePagingLatches: not a guest write
+		m.PageMemory(0x30)     // ROM 1 (48 BASIC) + paging lock
 	case roms.ModelPlus2A, roms.ModelPlus3:
+		m.PagingEnabled = true
 		m.PageMemoryPlus3(0x04) // $1FFD bit 2 -> ROM index high bit
 		m.PageMemory(0x30)      // ROM 3 (48 BASIC) + paging lock
 	}

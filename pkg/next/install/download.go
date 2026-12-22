@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/conorarmstrong/zx_go/pkg/atomicfile"
 )
 
 // DefaultDistroURL is the official Spectrum Next "complete distro"
@@ -348,12 +350,12 @@ func extractZipFile(f *zip.File, dest string) error {
 		return fmt.Errorf("open zip entry %s: %w", f.Name, err)
 	}
 	defer func() { _ = rc.Close() }()
-	out, err := os.Create(dest)
+	// A failed or short extraction must not leave a damaged ROM behind.
+	err = atomicfile.Write(dest, 0o644, func(w io.Writer) error {
+		_, err := io.Copy(w, rc)
+		return err
+	})
 	if err != nil {
-		return fmt.Errorf("create %s: %w", dest, err)
-	}
-	defer func() { _ = out.Close() }()
-	if _, err := io.Copy(out, rc); err != nil {
 		return fmt.Errorf("write %s: %w", dest, err)
 	}
 	return nil

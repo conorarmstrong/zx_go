@@ -251,6 +251,25 @@ func (a *AY) ReadSelected() byte {
 	return a.regs[a.selected]
 }
 
+// Restore puts the chip in the state a snapshot recorded, from a reset so that
+// nothing of the previous program's sound carries over.
+func (a *AY) Restore(selected byte, regs [NumRegisters]byte) {
+	a.Reset()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, v := range regs {
+		a.writeRegisterLocked(byte(i), v)
+	}
+	a.selected = selected & 0x0F
+}
+
+// Registers returns the selected register and a copy of all sixteen.
+func (a *AY) Registers() (selected byte, regs [NumRegisters]byte) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.selected, a.regs
+}
+
 // writeRegisterLocked must be called with the mutex held.
 func (a *AY) writeRegisterLocked(reg, val byte) {
 	// Mask values that have less than 8 valid bits — this matches the real

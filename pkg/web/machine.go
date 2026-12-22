@@ -248,8 +248,8 @@ func (m *Machine) loadSnapshot(ext string, data []byte) error {
 	if err := s.LoadBytes(data, format); err != nil {
 		return fmt.Errorf("load %s: %w", ext, err)
 	}
-	if s.Memory.Is128K && m.model == roms.Model48K {
-		return fmt.Errorf("load %s: this snapshot needs a 128K machine", ext)
+	if want := s.ModelFor(m.model); want != m.model {
+		return fmt.Errorf("load %s: this snapshot needs the %s", ext, roms.GetModelName(want))
 	}
 	c := m.cpu
 	c.A, c.F, c.B, c.C, c.D, c.E, c.H, c.L = s.CPU.A, s.CPU.F, s.CPU.B, s.CPU.C, s.CPU.D, s.CPU.E, s.CPU.H, s.CPU.L
@@ -267,6 +267,13 @@ func (m *Machine) loadSnapshot(ext string, data []byte) error {
 		m.mem.Restore48KPagingState()
 	}
 	m.ula.BorderColour = s.CPU.BorderColor
+	if chip := m.ula.AY(); chip != nil {
+		if s.AY.Present {
+			chip.Restore(s.AY.Selected, s.AY.Regs)
+		} else {
+			chip.Reset()
+		}
+	}
 	return nil
 }
 

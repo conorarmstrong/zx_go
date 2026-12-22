@@ -1667,6 +1667,16 @@ func (c *CPU) StepInstructionWithIRQ() {
 	}
 }
 
+// AcceptIRQ takes a pending maskable interrupt now, as the next
+// StepInstructionWithIRQ would, so a step loop can check breakpoints at the
+// handler's first instruction. For machines with no daisy chain or frame INT.
+func (c *CPU) AcceptIRQ() {
+	if c.IRQPending.Load() && c.IFF1 && !c.eiDelay {
+		c.interrupt()
+		c.IRQPending.Store(false)
+	}
+}
+
 func (c *CPU) executeBaseInstruction(opcode byte) {
 	switch opcode {
 	// 8-bit load group

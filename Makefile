@@ -40,8 +40,10 @@ build: $(BIN_DIR)
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
 
+# With the Next ROMs and an SD card installed, cmd/zx_go boots NextZXOS dozens
+# of times and runs past go test's 10-minute default timeout.
 test:
-	$(GO) test ./...
+	$(GO) test -timeout 40m ./...
 
 # The race detector costs roughly 10x, which puts a bare
 # `go test -race ./...` past go test's 10-minute DEFAULT per-package

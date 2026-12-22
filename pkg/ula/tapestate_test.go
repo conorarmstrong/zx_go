@@ -24,16 +24,16 @@ var _ machinestate.Device = (*TapePlayer)(nil)
 // cannot see the derived pulse train that LoadState rebuilds.
 
 // stateTestTape builds a tape whose layout can move every captured field: two
-// data blocks of different sizes with a counted TZX loop between them, so the
+// data blocks of different sizes, each with a 1 s pause, and a counted TZX loop, so the
 // drive sequence crosses a block boundary and opens a loop frame.
 func stateTestTape(t *testing.T) *TapePlayer {
 	t.Helper()
 	b := newTZXBuilder()
-	b.standardBlock([]byte{0xFF, 0x01, 0x02, 0x03, 0x04, 0x05}) // 0: data block
-	b.raw(0x24, 0x03, 0x00)                                     // 1: loop start, 3 iterations
-	b.standardBlock([]byte{0xFF, 0x10, 0x11})                   // 2: a shorter block, inside the loop
-	b.raw(0x25)                                                 // 3: loop end
-	b.standardBlock([]byte{0xFF, 0x20})                         // 4: after the loop
+	b.raw(0x10, 0xE8, 0x03, 0x06, 0x00, 0xFF, 0x01, 0x02, 0x03, 0x04, 0x05) // 0: data block
+	b.raw(0x24, 0x03, 0x00)                                                 // 1: loop start, 3 iterations
+	b.raw(0x10, 0xE8, 0x03, 0x03, 0x00, 0xFF, 0x10, 0x11)                   // 2: a shorter block and 1 s pause, inside the loop
+	b.raw(0x25)                                                             // 3: loop end
+	b.raw(0x10, 0xE8, 0x03, 0x02, 0x00, 0xFF, 0x20)                         // 4: after the loop
 	return loadTZXBytes(t, b)
 }
 

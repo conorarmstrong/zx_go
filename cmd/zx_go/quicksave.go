@@ -108,12 +108,21 @@ func (e *emulator) quickLoadState() error {
 	}
 	return e.withEmulationPaused(func() error {
 		if !e.snapshotQuickSave() {
+			e.endRZXSessions()
 			return e.loadRegistryState(path)
 		}
 		snap := snapshot.New()
 		if err := snap.Load(path); err != nil {
 			return err
 		}
+		// Earlier versions recorded a +2A or +3 as a 128K. Their files are
+		// the ones with no sound chip state.
+		oldPlus3 := snap.Memory.Machine == snapshot.Machine128K && !snap.AY.Present &&
+			(e.model == roms.ModelPlus2A || e.model == roms.ModelPlus3)
+		if want := snap.ModelFor(e.model); want != e.model && !oldPlus3 {
+			return fmt.Errorf("this save state is from a %s, and this is a %s", roms.GetModelName(want), roms.GetModelName(e.model))
+		}
+		e.endRZXSessions()
 		return applySnapshotToEmulator(e, snap)
 	})
 }
@@ -125,7 +134,11 @@ func (e *emulator) quickLoadState() error {
 // interrupted save leaves the previous slot intact rather than a half-written
 // file that looks like a save state until it is loaded.
 func (e *emulator) saveRegistryState(path string) error {
+	// Under coreMu, not just the pause flag, which does not wait for a frame
+	// already running.
+	e.coreMu.Lock()
 	blob := machinestate.Encode(roms.GetModelName(e.model), e.stateRegistry().Capture())
+	e.coreMu.Unlock()
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, blob, 0o600); err != nil {
 		return fmt.Errorf("write save state: %w", err)
@@ -155,5 +168,7 @@ func (e *emulator) loadRegistryState(path string) error {
 	if want := roms.GetModelName(e.model); machine != want {
 		return fmt.Errorf("this save state is from a %s, and this is a %s", machine, want)
 	}
+	e.coreMu.Lock()
+	defer e.coreMu.Unlock()
 	return e.stateRegistry().Restore(state)
 }

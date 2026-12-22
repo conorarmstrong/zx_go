@@ -3,9 +3,13 @@ package snapshot
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/conorarmstrong/zx_go/pkg/atomicfile"
+	"github.com/conorarmstrong/zx_go/pkg/roms"
 )
 
 // SnapshotFormat represents different snapshot file formats
@@ -43,10 +47,34 @@ type CPUState struct {
 	BorderColor byte
 }
 
+// Machine names the model a snapshot was taken on, as far as its format says.
+type Machine int
+
+const (
+	// MachineUnknown is the zero value: SNA has no field for the machine.
+	MachineUnknown Machine = iota
+	Machine48K
+	Machine128K
+	MachinePlus2
+	MachinePlus2A
+	MachinePlus3
+	MachinePentagon
+)
+
+// AYState is the sound chip's programmable state. Without it a 128K snapshot
+// resumes silent, or with the previous program's notes still sounding, until
+// the guest next rewrites every register.
+type AYState struct {
+	Present  bool // the file carried AY registers
+	Selected byte // register latched by the last $FFFD write
+	Regs     [16]byte
+}
+
 // MemoryState represents the memory contents
 type MemoryState struct {
 	RAM      [8][]byte // 8 banks of 16KB each
 	Is128K   bool
+	Machine  Machine
 	Port7FFD byte // 128K paging register
 	// Port1FFD is the +2A/+3 secondary paging register: bit 0 selects
 	// special paging, bits 2:1 the special configuration, and bit 2
@@ -61,6 +89,7 @@ type MemoryState struct {
 type Snapshot struct {
 	CPU    CPUState
 	Memory MemoryState
+	AY     AYState
 	Format SnapshotFormat
 }
 
@@ -74,6 +103,62 @@ func New() *Snapshot {
 		s.Memory.RAM[i] = make([]byte, 16384)
 	}
 	return s
+}
+
+// ModelFor returns the model the snapshot should run on, given the current one.
+// It keeps the current machine whenever that can run the snapshot.
+//
+// A 48K snapshot runs on any Spectrum. The +2A and +3 page through $1FFD and
+// have a different ROM set, so neither they nor the 128K, +2 and Pentagon can
+// stand in for the other group, and the 48K has no paging at all.
+func (s *Snapshot) ModelFor(current roms.SpectrumModel) roms.SpectrumModel {
+	if !s.Memory.Is128K {
+		switch current {
+		case roms.ModelZX80, roms.ModelZX81, roms.ModelSAM:
+			return roms.Model48K
+		}
+		return current
+	}
+	if current == roms.ModelNext {
+		return current
+	}
+	switch s.Memory.Machine {
+	case MachinePlus2A, MachinePlus3:
+		if current == roms.ModelPlus2A || current == roms.ModelPlus3 {
+			return current
+		}
+		if s.Memory.Machine == MachinePlus2A {
+			return roms.ModelPlus2A
+		}
+		return roms.ModelPlus3
+	case MachinePentagon:
+		return roms.ModelPentagon
+	}
+	switch current {
+	case roms.Model128K, roms.ModelPlus2, roms.ModelPentagon:
+		return current
+	}
+	if s.Memory.Machine == MachinePlus2 {
+		return roms.ModelPlus2
+	}
+	return roms.Model128K
+}
+
+// MachineForModel is the Machine a snapshot taken on model records.
+func MachineForModel(model roms.SpectrumModel) Machine {
+	switch model {
+	case roms.Model48K:
+		return Machine48K
+	case roms.ModelPlus2:
+		return MachinePlus2
+	case roms.ModelPlus2A:
+		return MachinePlus2A
+	case roms.ModelPlus3:
+		return MachinePlus3
+	case roms.ModelPentagon:
+		return MachinePentagon
+	}
+	return Machine128K
 }
 
 // snaSize128KAlt is the 128K SNA variant carrying one extra bank, for the case
@@ -159,6 +244,11 @@ func (s *Snapshot) LoadBytes(data []byte, format SnapshotFormat) error {
 // SaveBytes serialises the snapshot to a byte slice in the requested
 // format. Symmetric counterpart to LoadBytes for the RZX embedding path.
 func (s *Snapshot) SaveBytes(format SnapshotFormat) ([]byte, error) {
+	for i, bank := range s.Memory.RAM {
+		if len(bank) != 16384 {
+			return nil, fmt.Errorf("RAM bank %d is %d bytes, want 16384", i, len(bank))
+		}
+	}
 	var buf bytes.Buffer
 	var err error
 	switch format {
@@ -177,27 +267,24 @@ func (s *Snapshot) SaveBytes(format SnapshotFormat) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Save saves a snapshot to a file.
+// Save saves a snapshot to a file. A failed save leaves any file already at
+// path as it was.
 func (s *Snapshot) Save(path string) error {
 	format := DetectFormat(path)
 	if format == FormatUnknown {
 		return fmt.Errorf("unsupported snapshot format: %s", path)
 	}
 
-	file, err := os.Create(path)
+	data, err := s.SaveBytes(format)
 	if err != nil {
-		return fmt.Errorf("failed to create snapshot file: %w", err)
+		return err
 	}
-	defer func() { _ = file.Close() }()
-
-	switch format {
-	case FormatSNA:
-		return s.saveSNA(file)
-	case FormatZ80:
-		return s.saveZ80(file)
-	case FormatSZX:
-		return s.saveSZX(file)
-	default:
-		return fmt.Errorf("unsupported format: %d", format)
+	if err := atomicfile.Write(path, 0o644, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	}); err != nil {
+		return fmt.Errorf("failed to write snapshot file: %w", err)
 	}
+	s.Format = format
+	return nil
 }

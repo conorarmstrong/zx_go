@@ -221,7 +221,7 @@ go build -o bin/zx_go ./cmd/zx_go
 ./bin/zx_go
 
 # Run the tests (55 packages; the Cringle exercisers dominate, ~2 min of it)
-go test ./...
+make test
 
 # Everything except the Cringle zexdoc/zexall exercisers — the inner loop
 go test -short ./...

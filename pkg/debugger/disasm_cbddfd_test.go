@@ -77,8 +77,8 @@ func TestDisasmDDFD_IX(t *testing.T) {
 		{"BIT 2,(IX+1)", []byte{0xDD, 0xCB, 0x01, 0x56}, "BIT", "2,(IX+1)", 4},
 		{"RES 0,(IX+1)", []byte{0xDD, 0xCB, 0x01, 0x86}, "RES", "0,(IX+1)", 4},
 		{"SET 7,(IX+1)", []byte{0xDD, 0xCB, 0x01, 0xFE}, "SET", "7,(IX+1)", 4},
-		// Unknown DD-prefixed op falls through to DB.
-		{"DB DD,00", []byte{0xDD, 0x00}, "DB $DD,$00", "", 2},
+		// An opcode the prefix does not affect: the prefix stands alone.
+		{"DB DD,00", []byte{0xDD, 0x00}, "DB $DD", "", 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

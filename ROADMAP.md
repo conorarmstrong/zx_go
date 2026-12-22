@@ -1,6 +1,6 @@
 # zx_go Roadmap
 
-**Stage: released (v1.14.1)** · next: a reference emulator for the Next, where "the games run" becomes "arbitrary `.NEX` titles run" and no claim outruns what is wired
+**Stage: released (v1.15.0)** · next: a reference emulator for the Next, where "the games run" becomes "arbitrary `.NEX` titles run" and no claim outruns what is wired
 
 > **Last reviewed:** 2026-11-24 · **Last updated:** 2026-12-10 · **Change:** major (items 1, 3 and 7 done and removed, item 2 closed, item 5 widened) · **Target:** real Sinclair hardware, and the Spectrum Next FPGA core (System/Next 26.11a, core 3.03.03), as defined by `zxnext.vhd`
 
@@ -97,7 +97,7 @@ behaviour). If you change one, re-check the citation.
 
 ---
 
-## CURRENT STATE (2026-12-13, v1.14.1)
+## CURRENT STATE (2026-12-22, v1.15.0)
 
 Every machine listed above boots and is interactive. The classic line is
 mature. The Next cold-boots NextZXOS through the real FPGA chain to an

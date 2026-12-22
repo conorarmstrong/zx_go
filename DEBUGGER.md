@@ -421,7 +421,7 @@ A line-oriented ZRCP-style remote-debug protocol over TCP. One command per line;
 
 ### Starting the listener
 
-Pass `--debugger-port=N` to enable. The listener opens on `localhost:N`.
+Pass `--debugger-port=N` to enable. The listener opens on `127.0.0.1:N` only: the protocol has no authentication. With `--headless`, a port that cannot be opened is a fatal error (exit status 1).
 
 ```bash
 ./bin/zx_go --next --headless --debugger-port=10000
@@ -487,7 +487,7 @@ Trailing whitespace is trimmed. Numbers larger than 16-bit error out.
 | `pause` | — | Stop the CPU. (Most state-reading commands also implicitly pause — see [Implicit pause behaviour](#implicit-pause-behaviour).) |
 | `set-pause-timeout [SECONDS]` | — | Bound how long a state-touching command waits for the headless loop to acknowledge a pause (default 2s). No arg reports the current value. Raise it when awaiting a `continue` to a deep breakpoint in a long boot, where reaching the BP can take several seconds of wall-clock and the 2s default would give up first. |
 | `break-on-sd CMDn\|ACMDn [arg] \| off` | `bsd` | One-shot breakpoint that fires when the SD card receives a matching command, pausing the CPU at the live PC of the issuing instruction. `arg` (hex `$..`/`0x..` or decimal) restricts the match to a specific 32-bit argument (e.g. an LBA). No arg shows the armed spec; `off` clears it. Catches code in paged regions where static-address breakpoints don't fire (e.g. the NextZXOS DOS SD driver): `break-on-sd CMD12` lands at the DOS mount entry (the bootrom never issues CMD12); `break-on-sd CMD17 $3F` at a boot-sector read. |
-| `continue` | `cont`, `c`, `run`, `r` | Resume execution. If sitting on a breakpoint, single-steps over it first so it doesn't immediately re-fire. |
+| `continue` | `cont`, `c`, `run`, `r` | Resume execution. If paused on a breakpoint, single-steps over it first so it doesn't immediately re-fire. `cont-until` and `bp-first-entry` resume the same way. |
 | `step [N]` | `s` | Execute N Z80 instructions in one ZRCP roundtrip and pause again. N defaults to 1; max 65535 (chain calls for larger ranges). The response is sent only AFTER the step(s) have run — the next command sees post-step state. Used by bulk-advance tools (lockstep diff, divide-and-conquer divergence finders) where one-roundtrip-per-step would dominate runtime. Each instruction is processed with full IRQ-acceptance semantics (`StepInstructionWithIRQ` — frame-boundary INT, M1 sample point, HALT exit on /INT), so single-stepping produces the same per-instruction state evolution as bulk-frame execution. |
 | `step-over` | `n`, `next` | If the next instruction pushes a return address (CALL / CALL cc / RST / Z80N PUSH NN), plant a one-shot tentative BP at PC+instruction-length and continue until it fires. Otherwise degenerates to a plain `step`. The one-shot is invisible to `list-breakpoints` and auto-clears on hit. |
 | `cold-reset` | — | Power-cycle the machine: `cpu.Reset` + `mem.Reset` + `nextRegs.Reset` + peripheral reset via the same code path as the GUI `Reboot` menu item. Instruction counter returns to zero. Lets bisect-style tools restart from cold without killing the process. CAUTION: on ModelNext with a warm-boot snapshot installed, the snapshot will reapply (matching the GUI behaviour). |
@@ -509,7 +509,7 @@ Needs `--debugger-history=N`; add `--debugger-history-wide` to run backwards to 
 
 While the cursor is away from the present, `get-registers`, `history` and `disassemble` read the instant UNDER THE CURSOR rather than the live CPU, and every such response is tagged `[REVERSE -N]`. `disassemble` follows the recorded PC but decodes memory as it is NOW — memory is not recorded per instruction, and the response says so.
 
-Any command that moves the machine (`continue`, `step`, `step-over`, `forward`, `cold-reset`, `tt-rewind`, `replay-back`) drops the cursor first: the ring is overwritten underneath it, so its distance from the newest entry stops naming the instruction you were reading.
+Any command that moves the machine (`continue`, `step`, `step-over`, `forward`, `cont-until`, `bp-first-entry`, `cold-reset`, `tt-rewind`, `replay-back`) drops the cursor first: the ring is overwritten underneath it, so its distance from the newest entry stops naming the instruction you were reading.
 
 #### Inspection
 
@@ -827,7 +827,7 @@ read-memory, write-memory, set-reg, cold-reset, disassemble, disasm-bank,
 get-mmu, get-divmmc, nextreg-read, nextreg-write, nr-panel, nr-list, im2,
 nmi-state, dma, uart, ctc, nr-snap, nr-diff,
 copper-disasm, layer-state, sprite-list, palette-dump, bank-peek, bank-poke,
-pool-scan, load-bin, compare-foreign, step-over, hot, callgraph, retgraph,
+pool-scan, load-bin, compare-foreign, step, forward, step-over, hot, callgraph, retgraph,
 rstgraph, why-pc, snapshot-on-bp, irq-stats, catch, crash-detect, nmi,
 watch-reg, list-watches, clear-watch, watch-mem, clear-watch-mem, watch-read,
 clear-watch-read, watch-port, watch-nextreg, watch-zero, tp, list-tp,

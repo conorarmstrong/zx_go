@@ -416,11 +416,13 @@ func (sc *snapshotConfig) emit() {
 		sc.prevWatchValues = curr
 	}
 
-	if pager, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok && pager != nil {
-		slog.Debug("snapshot.divmmc", "frame", sc.frameIdx,
-			"paged_in", pager.IsPagedIn(),
-			"mapram", pager.MAPRAM(),
-			"automap", pager.AutomapEnabled())
+	if emu.ula != nil {
+		if pager, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok && pager != nil {
+			slog.Debug("snapshot.divmmc", "frame", sc.frameIdx,
+				"paged_in", pager.IsPagedIn(),
+				"mapram", pager.MAPRAM(),
+				"automap", pager.AutomapEnabled())
+		}
 	}
 
 	// Disassembly window around PC. Shows 6 instructions starting
@@ -449,7 +451,7 @@ func (sc *snapshotConfig) emit() {
 
 	if sc.saveScreens {
 		path := fmt.Sprintf("%s%06d.png", sc.prefix, sc.frameIdx)
-		img := emu.ula.LastFrame()
+		img := emu.lastFrame()
 		fp, err := os.Create(path)
 		if err != nil {
 			slog.Warn("snapshot.screen: create failed", "path", path, "err", err)

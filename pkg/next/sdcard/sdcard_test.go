@@ -61,8 +61,8 @@ func TestHostDirWriteAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 0x02 = write, 0x04 = create, 0x10 = truncate
-	h, err := m.Open("/new.bin", 0x02|0x04|0x10)
+	// 0x02 = write, 0x0C = create or truncate
+	h, err := m.Open("/new.bin", 0x02|0x0C)
 	if err != nil {
 		t.Fatalf("Open for write: %v", err)
 	}
@@ -173,15 +173,15 @@ func TestHostDirExclusiveFlagRejectsExisting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// flags: bit 1 (write) | bit 2 (create) | bit 3 (exclusive)
-	_, err = m.Open("/exists.bin", 0x02|0x04|0x08)
+	// write + create new ($04): the file must not exist
+	_, err = m.Open("/exists.bin", 0x02|0x04)
 	if err == nil {
-		t.Errorf("Open with O_CREATE|O_EXCL on existing file: expected error, got nil")
+		t.Errorf("create new on existing file: expected error, got nil")
 	}
-	// Without the exclusive bit, opening the same file succeeds.
-	h, err := m.Open("/exists.bin", 0x02|0x04)
+	// Open or create ($08) accepts the same file.
+	h, err := m.Open("/exists.bin", 0x02|0x08)
 	if err != nil {
-		t.Errorf("Open with O_CREATE (no excl) on existing file: %v", err)
+		t.Errorf("open or create on existing file: %v", err)
 	} else {
 		_ = h.Close()
 	}

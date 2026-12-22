@@ -92,6 +92,7 @@ func (s *Snapshot) loadZ80(file io.Reader) error {
 		// Version 1 format
 		s.CPU.PC = pc
 		s.Memory.Is128K = false
+		s.Memory.Machine = Machine48K
 
 		// Read compressed memory data
 		return s.readZ80V1Memory(file)
@@ -116,28 +117,55 @@ func (s *Snapshot) loadZ80(file io.Reader) error {
 		// PC is in extended header
 		s.CPU.PC = binary.LittleEndian.Uint16(extHeader[0:2])
 
-		// Hardware mode. Its meaning depends on the snapshot version, which
+		// Hardware mode. Codes 3 to 6 depend on the snapshot version, which
 		// the additional-header length distinguishes: 23 = v2, 54/55 = v3.
 		// In v2, mode 3 = 128K and 4 = 128K+IF1; in v3 mode 3 is 48K+MGT and
-		// the 128K machines are 4/5 (128K, 128K+IF1), 7/8 (+3), and 12/13
-		// (+2/+2A). Get this wrong and a 128K snapshot loads as 48K (or
-		// vice-versa) and crashes on resume.
+		// the 128K machines are 4/5/6. Codes from 7 up are extensions with
+		// one meaning, used in files of both versions. Get this wrong and a
+		// 128K snapshot loads as 48K (or vice-versa) and crashes on resume.
 		hwMode := extHeader[2]
-		if headerLen == 23 { // version 2
-			s.Memory.Is128K = hwMode == 3 || hwMode == 4
-		} else { // version 3+
-			switch hwMode {
-			case Z80_HW_128K, Z80_HW_128K_IF1, Z80_HW_128K_MGT,
-				Z80_HW_PLUS2, Z80_HW_PLUS2A, Z80_HW_PLUS3, Z80_HW_PLUS3_BUG,
-				Z80_HW_PENTAGON, Z80_HW_SCORPION:
-				// Pentagon 128 and Scorpion 256 are 128K-family: both page
-				// banks 0-7 through port $7FFD exactly as a 128K does. Left
-				// out of this list they loaded as 48K, which places only
-				// banks 5/2/0 and crashes the guest on resume.
-				s.Memory.Is128K = true
+		s.Memory.Machine = Machine48K
+		switch hwMode {
+		case Z80_HW_48K_MGT: // 128K in v2
+			if headerLen == 23 {
+				s.Memory.Machine = Machine128K
+			}
+		case Z80_HW_128K:
+			s.Memory.Machine = Machine128K
+		case Z80_HW_128K_IF1, Z80_HW_128K_MGT:
+			if headerLen != 23 {
+				s.Memory.Machine = Machine128K
+			}
+		case Z80_HW_PLUS2:
+			s.Memory.Machine = MachinePlus2
+		case Z80_HW_PLUS2A:
+			s.Memory.Machine = MachinePlus2A
+		case Z80_HW_PLUS3, Z80_HW_PLUS3_BUG:
+			s.Memory.Machine = MachinePlus3
+		case Z80_HW_PENTAGON, Z80_HW_SCORPION:
+			// Both page banks 0-7 through port $7FFD exactly as a 128K does.
+			s.Memory.Machine = MachinePentagon
+		}
+		// Bit 7 of byte 37 modifies the hardware: 128K to +2, +3 to +2A.
+		if extHeader[5]&0x80 != 0 {
+			switch s.Memory.Machine {
+			case Machine128K:
+				s.Memory.Machine = MachinePlus2
+			case MachinePlus3:
+				s.Memory.Machine = MachinePlus2A
 			}
 		}
-		if s.Memory.Is128K && len(extHeader) > 3 {
+		s.Memory.Is128K = s.Memory.Machine != Machine48K
+
+		// Bytes 38 to 54 are the AY's selected register and its 16
+		// registers. A 128K always has the chip; bit 2 of byte 37 says a
+		// 48K had one attached.
+		if s.Memory.Is128K || extHeader[5]&0x04 != 0 {
+			s.AY.Present = true
+			s.AY.Selected = extHeader[6] & 0x0F
+			copy(s.AY.Regs[:], extHeader[7:23])
+		}
+		if s.Memory.Is128K {
 			// Port 0x7FFD paging value for 128K machines.
 			s.Memory.Port7FFD = extHeader[3]
 		}
@@ -402,11 +430,10 @@ func (s *Snapshot) saveZ80(file io.Writer) error {
 	// slot for it (offset 86). A 128K or +2 has no such port and its
 	// latch reads 0, so a non-zero value can only have come from a
 	// +2A/+3: write the longer header and tag it as a +3 so the value
-	// survives the round trip. A +3 whose latch happens to be 0 loses
-	// nothing by going out as a plain 128K, because 0 is what the
-	// reader would install anyway.
+	// survives the round trip.
 	extHeaderLen := uint16(54) // Version 3 additional header length
-	if s.Memory.Port1FFD != 0 {
+	plus3Family := s.Memory.Machine == MachinePlus2A || s.Memory.Machine == MachinePlus3
+	if plus3Family || s.Memory.Port1FFD != 0 {
 		extHeaderLen = 55
 	}
 	if err := binary.Write(file, binary.LittleEndian, extHeaderLen); err != nil {
@@ -418,14 +445,31 @@ func (s *Snapshot) saveZ80(file io.Writer) error {
 
 	// Hardware mode
 	if s.Memory.Is128K {
-		extHeader[2] = Z80_HW_128K
 		extHeader[3] = s.Memory.Port7FFD
+		switch s.Memory.Machine {
+		case MachinePlus2:
+			extHeader[2] = Z80_HW_PLUS2
+		case MachinePentagon:
+			extHeader[2] = Z80_HW_PENTAGON
+		default:
+			extHeader[2] = Z80_HW_128K
+		}
 		if len(extHeader) > 54 {
 			extHeader[2] = Z80_HW_PLUS3
+			if s.Memory.Machine == MachinePlus2A {
+				extHeader[2] = Z80_HW_PLUS2A
+			}
 			extHeader[54] = s.Memory.Port1FFD
 		}
 	} else {
 		extHeader[2] = Z80_HW_48K
+	}
+	if s.AY.Present {
+		if !s.Memory.Is128K {
+			extHeader[5] |= 0x04
+		}
+		extHeader[6] = s.AY.Selected
+		copy(extHeader[7:23], s.AY.Regs[:])
 	}
 
 	// Write extended header

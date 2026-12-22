@@ -497,5 +497,35 @@ func disasmDDFD(read readFunc, start, addr uint16, reg string) DisassembledLine 
 			return DisassembledLine{start, b, "SET", fmt.Sprintf("%d,%s", (cbop>>3)&7, r8[cbop&7])}
 		}
 	}
-	return mk(2, fmt.Sprintf("DB $%02X,$%02X", read(start), op), "")
+	if line, ok := disasmIndexHalf(read, start, op, reg); ok {
+		return line
+	}
+	// The prefix does not affect this opcode: it stands alone, so the next
+	// line starts at the opcode.
+	return mk(1, fmt.Sprintf("DB $%02X", read(start)), "")
+}
+
+// disasmIndexHalf decodes the undocumented forms where DD/FD turns H and L
+// into the halves of IX/IY.
+func disasmIndexHalf(read readFunc, start uint16, op byte, reg string) (DisassembledLine, bool) {
+	r8 := [8]string{"B", "C", "D", "E", reg + "H", reg + "L", "(HL)", "A"}
+	alu := [8]string{"ADD A,", "ADC A,", "SUB ", "SBC A,", "AND ", "XOR ", "OR ", "CP "}
+	mk := func(n int, m, o string) (DisassembledLine, bool) {
+		return DisassembledLine{start, bytes(read, start, n), m, o}, true
+	}
+	dst, src := (op>>3)&7, op&7
+	half := func(r byte) bool { return r == 4 || r == 5 }
+	switch {
+	case op < 0x40 && half(dst) && src == 4:
+		return mk(2, "INC", r8[dst])
+	case op < 0x40 && half(dst) && src == 5:
+		return mk(2, "DEC", r8[dst])
+	case op < 0x40 && half(dst) && src == 6:
+		return mk(3, "LD", fmt.Sprintf("%s,$%02X", r8[dst], read(start+2)))
+	case op >= 0x40 && op < 0x80 && dst != 6 && src != 6 && (half(dst) || half(src)):
+		return mk(2, "LD", r8[dst]+","+r8[src])
+	case op >= 0x80 && op < 0xC0 && half(src):
+		return mk(2, alu[dst], r8[src])
+	}
+	return DisassembledLine{}, false
 }

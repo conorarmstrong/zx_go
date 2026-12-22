@@ -80,7 +80,7 @@ func (d *remoteDebugger) cmdBPFirstEntry(args []string) string {
 	spec := &bpFirstEntrySpec{lo: lo, hi: hi, prefix: prefix}
 	d.bpFirstEntry.Store(spec)
 	// Resume execution so the trap can fire.
-	d.paused.Store(false)
+	d.resume()
 	extra := ""
 	if prefix != "" {
 		extra = fmt.Sprintf(" snap=%s", prefix)

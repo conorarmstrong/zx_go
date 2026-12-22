@@ -170,6 +170,7 @@ type emulator struct {
 	// mounted.
 	sdImageSrc  *sdcard.ImageSource
 	sdImagePath string
+	sdHostPath  string // host file or folder sdImageSrc was built from
 	ula         *ula.ULA
 	kbd         *keyboard.Keyboard
 	peripherals *peripherals.PeripheralManager
@@ -203,6 +204,10 @@ type emulator struct {
 
 	// Window reference for fullscreen toggle
 	window fyne.Window
+
+	// Title bar state (title.go). lastTitle belongs to the frame loop.
+	status    atomic.Pointer[statusMessage]
+	lastTitle string
 
 	// Separate goroutine for processing keys
 	keyQueue chan keyState
@@ -844,15 +849,29 @@ func ejectOPDDisk(emu *emulator, w fyne.Window, drive int) {
 			return nil
 		})
 	}
-	if !emu.opusDiskModified(drive) {
-		eject()
+	confirmDiscard(w, "Eject Opus Disk", modifiedOnly(emu.opusDiskModified(drive), fmt.Sprintf("Opus disk %d", drive+1)), eject)
+}
+
+// modifiedOnly is confirmDiscard's list for a single disk or cartridge.
+func modifiedOnly(modified bool, name string) []string {
+	if modified {
+		return []string{name}
+	}
+	return nil
+}
+
+// confirmDiscard runs proceed, asking first when it would discard the unsaved
+// guest writes on the media named.
+func confirmDiscard(w fyne.Window, title string, media []string, proceed func()) {
+	if len(media) == 0 {
+		proceed()
 		return
 	}
-	dialog.ShowConfirm("Eject Opus Disk",
-		fmt.Sprintf("Drive %d has unsaved changes. Eject and discard them?", drive+1),
+	dialog.ShowConfirm(title,
+		"These have changes that have not been saved:\n\n"+strings.Join(media, "\n")+"\n\nContinue and discard them?",
 		func(ok bool) {
 			if ok {
-				eject()
+				proceed()
 			}
 		}, w)
 }
@@ -1135,15 +1154,19 @@ func (e *emulator) handleKeyDown(ev *fyne.KeyEvent) {
 	case fyne.KeyF2:
 		if err := e.quickSaveState(); err != nil {
 			slog.Warn("quick-save failed", "err", err)
+			e.setStatus("Not saved: " + err.Error())
 		} else {
 			slog.Info("quick-saved state", "path", e.quickSavePath())
+			e.setStatus("State saved")
 		}
 		return
 	case fyne.KeyF4:
 		if err := e.quickLoadState(); err != nil {
 			slog.Warn("quick-load failed", "err", err)
+			e.setStatus("Not loaded: " + err.Error())
 		} else {
 			slog.Info("quick-loaded state")
+			e.setStatus("State loaded")
 		}
 		return
 	}
@@ -1357,6 +1380,9 @@ func (e *emulator) releaseAllInput() {
 	if e.kbd != nil {
 		e.kbd.ReleaseAll()
 	}
+	if e.sam != nil {
+		e.sam.Kbd.ReleaseAll()
+	}
 }
 
 // drainKeyQueue discards pending key events without ever blocking. The key
@@ -1394,6 +1420,7 @@ func (e *emulator) run(a fyne.App, screen *canvas.Image) {
 			case <-timer.C:
 				period := frameDurationForModel(e.currentTimingModel(), e.currentSixtyHz())
 				timer.Reset(pacer.next(time.Now(), period))
+				e.syncTitle(time.Now())
 				if !e.paused.Load() {
 					// Honour the remote debugger's pause state.
 					// WaitIfPaused is nil-safe and a no-op when
@@ -1703,6 +1730,7 @@ func (e *emulator) tapeAutoPause(heavyReads bool) {
 // somewhere that already holds it — the machine-switch paths call
 // rebootLocked instead.
 func (e *emulator) reboot() {
+	e.endRZXSessions()
 	e.coreMu.Lock()
 	defer e.coreMu.Unlock()
 	e.rebootLocked()
@@ -1715,10 +1743,12 @@ func (e *emulator) rebootLocked() {
 	slog.Info("rebooting emulator")
 	e.cancelKeyMacroLocked()
 	if e.zx8x != nil {
+		e.releaseAllInput()
 		e.zx8x.Reset()
 		return
 	}
 	if e.sam != nil {
+		e.releaseAllInput()
 		e.sam.Reset()
 		return
 	}
@@ -1777,6 +1807,7 @@ func (e *emulator) rebootLocked() {
 	// ROM 0x0000 runs on the next frame (cold boot).
 	if e.peripherals.IsDiscipleEnabled() {
 		if disc := e.peripherals.GetDisciple(); disc != nil {
+			disc.SetInhibit(false) // a TR-DOS boot may have set it
 			disc.PageIn()
 		}
 	}
@@ -1836,6 +1867,7 @@ func (e *emulator) togglePause() {
 
 func (e *emulator) cleanup() {
 	slog.Info("cleaning up emulator resources")
+	e.endRZXSessions()
 	e.paused.Store(true)
 	close(e.stopChan)
 	if e.ticker != nil {
@@ -2002,6 +2034,18 @@ func applySnapshotToEmulatorLocked(emu *emulator, snap *snapshot.Snapshot) error
 	// Apply border color
 	emu.ula.BorderColour = snap.CPU.BorderColor
 
+	// The sound chip too: without it the snapshot resumes silent, or with the
+	// previous program's last notes still sounding.
+	if chip := emu.ula.AY(); chip != nil {
+		if snap.AY.Present {
+			chip.Restore(snap.AY.Selected, snap.AY.Regs)
+		} else if emu.rzxPlayback.Load() == nil {
+			// A recording's later snapshots may be in a format with no
+			// sound state; the chip is already where the replay put it.
+			chip.Reset()
+		}
+	}
+
 	// Resume emulation if it was running before
 	if !wasPaused {
 		emu.togglePause()
@@ -2117,8 +2161,13 @@ func createSnapshotFromEmulatorLocked(emu *emulator) (*snapshot.Snapshot, error)
 	// screen page 5 and unlocked paging on every reload, whatever the
 	// machine was actually doing.
 	snap.Memory.Is128K = (emu.mem.GetCurrentModel() != roms.Model48K)
+	snap.Memory.Machine = snapshot.MachineForModel(emu.mem.GetCurrentModel())
 	if snap.Memory.Is128K {
 		snap.Memory.Port7FFD, snap.Memory.Port1FFD, _ = emu.mem.GetPortState()
+	}
+	if chip := emu.ula.AY(); chip != nil {
+		snap.AY.Present = true
+		snap.AY.Selected, snap.AY.Regs = chip.Registers()
 	}
 
 	// Copy border color
@@ -2200,7 +2249,9 @@ func (e *emulator) stopRZXPlayback() {
 	if e.rzxPlayback.Swap(nil) == nil {
 		return
 	}
-	e.ula.SetRZXPlaybackHook(nil)
+	if e.ula != nil {
+		e.ula.SetRZXPlaybackHook(nil)
+	}
 }
 
 // startRZXRecording opens a new recording session that will be saved
@@ -2249,7 +2300,9 @@ func (e *emulator) stopRZXRecording() error {
 	}
 	filename := e.rzxRecordFilename
 	e.rzxRecordFilename = ""
-	e.ula.SetRZXRecordHook(nil)
+	if e.ula != nil {
+		e.ula.SetRZXRecordHook(nil)
+	}
 
 	// Embed a final snapshot so post-recording playback can resume
 	// from the end (FUSE rzx.c:199, skipped in competition mode).
@@ -2288,7 +2341,7 @@ func makeMicrodriveMenu(emu *emulator, w fyne.Window) *fyne.MenuItem {
 	driveItems := make([]*fyne.MenuItem, slotCount)
 	for i := 0; i < slotCount; i++ {
 		slot := i // capture
-		insert := fyne.NewMenuItem("Insert Cartridge...", func() {
+		openCartridge := func() {
 			fd := dialog.NewFileOpen(func(reader fyne.URIReadCloser, err error) {
 				if err != nil {
 					dialog.ShowError(err, w)
@@ -2307,6 +2360,9 @@ func makeMicrodriveMenu(emu *emulator, w fyne.Window) *fyne.MenuItem {
 			}, w)
 			fd.SetFilter(storage.NewExtensionFileFilter([]string{".mdr"}))
 			showFileDialog(fd, w)
+		}
+		insert := fyne.NewMenuItem("Insert Cartridge...", func() {
+			confirmDiscard(w, "Replace Cartridge", modifiedOnly(emu.peripherals.MicrodriveModified(slot), fmt.Sprintf("Microdrive cartridge %d", slot+1)), openCartridge)
 		})
 		save := fyne.NewMenuItem("Save Cartridge...", func() {
 			if !emu.peripherals.MicrodriveCartridgeInserted(slot) {
@@ -2336,7 +2392,8 @@ func makeMicrodriveMenu(emu *emulator, w fyne.Window) *fyne.MenuItem {
 			showFileDialog(fd, w)
 		})
 		eject := fyne.NewMenuItem("Eject", func() {
-			emu.peripherals.EjectMicrodrive(slot)
+			confirmDiscard(w, "Eject Cartridge", modifiedOnly(emu.peripherals.MicrodriveModified(slot), fmt.Sprintf("Microdrive cartridge %d", slot+1)),
+				func() { emu.peripherals.EjectMicrodrive(slot) })
 		})
 		wp := fyne.NewMenuItem("Toggle Write Protect", func() {
 			emu.peripherals.SetMicrodriveWriteProtect(slot, !emu.peripherals.MicrodriveWriteProtected(slot))
@@ -2989,7 +3046,7 @@ func main() {
 	// user has never chosen, so give them square pixels out of the box.
 	integerScaleOn := cfg.IntegerScale == nil || *cfg.IntegerScale
 
-	w := a.NewWindow(fmt.Sprintf("ZX Spectrum Emulator %s - %s", version.Version, roms.GetModelName(currentModel)))
+	w := a.NewWindow(windowTitle(currentModel, false, ""))
 	w.SetIcon(spectrumIcon())
 	wScaleW, wScaleH := scaleToWindowSize(currentScale)
 	w.Resize(fyne.NewSize(wScaleW, wScaleH))
@@ -3000,13 +3057,6 @@ func main() {
 		os.Exit(1)
 	}
 	emu.window = w
-	if flags.trdPath != "" {
-		if err := emu.mountTRD(0, flags.trdPath); err != nil {
-			slog.Error("failed to mount --trd image", "err", err)
-			os.Exit(1)
-		}
-		slog.Info("mounted TR-DOS disk in drive A", "path", flags.trdPath)
-	}
 	// Wire trace hooks for the GUI emulator if any channels were
 	// requested on the command line. closeFn flushes any open
 	// trace-output file at process exit.
@@ -3020,8 +3070,10 @@ func main() {
 		if tdb := newTraceDB(flags.traceDBKeep); tdb != nil {
 			cpu := emu.cpu
 			var dmcPager *divmmc.Pager
-			if p, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok {
-				dmcPager = p
+			if emu.ula != nil {
+				if p, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok {
+					dmcPager = p
+				}
 			}
 			emu.cpu.AddPreFetchHook("trace-db", func(pc uint16) {
 				p7, p1, _ := emu.mem.GetPortState()
@@ -3083,6 +3135,10 @@ func main() {
 	// handlers after they mutate state. Errors are logged but not
 	// raised to the user — a failed persist shouldn't break the
 	// emulation session.
+	//
+	// The peripheral settings are not read back from the machine here. The
+	// toggles set them, because a machine that cannot take a peripheral
+	// reports it disabled, and copying that erased the user's choice.
 	saveConfig := func() {
 		cfg.Model = modelToConfigString(currentModel)
 		cfg.Scale = currentScale
@@ -3090,74 +3146,23 @@ func main() {
 		cfg.CRTFilter = emu.crtFilter.Load()
 		intScale := integerScaleOn
 		cfg.IntegerScale = &intScale
-		cfg.Disciple = emu.peripherals.IsDiscipleEnabled()
-		cfg.Interface1 = emu.peripherals.IsInterface1Enabled()
-		cfg.KempstonMouse = emu.peripherals.IsKempstonMouseEnabled()
-		cfg.ZXPrinter = emu.peripherals.IsZXPrinterEnabled()
-		cfg.SpecDrum = emu.speccyDAC != nil && emu.speccyDAC.SpecDrumEnabled()
-		cfg.Covox = emu.speccyDAC != nil && emu.speccyDAC.CovoxEnabled()
-		if emu.peripherals.IsMultifaceEnabled() {
-			if mf := emu.peripherals.GetMultiface(); mf != nil {
-				cfg.Multiface = multifaceVariantToConfigString(mf.GetVariant())
-			}
-		} else {
-			cfg.Multiface = ""
-		}
 		if err := cfg.Save(); err != nil {
 			slog.Warn("config save failed", "err", err)
 		}
 	}
 
-	// Restore peripheral enable states. Best-effort — a missing
-	// peripheral ROM (e.g. if1-2.rom) just logs and leaves the
-	// peripheral disabled. DISCiPLE / Multiface / IF1 changes need
-	// a cold-boot to install their hooks correctly, so reboot once
-	// at the end if anything that affects boot was restored.
-	peripheralNeedsReboot := false
-	// Classic-bus peripherals (DISCiPLE, Multiface, IF1) do not
-	// exist on Spectrum Next hardware and their port decodes clash
-	// with the Next's I/O space — the DISCiPLE control port $1F
-	// shadows the Kempston read the TBBLUE firmware polls during
-	// boot, feeding it garbage and crashing the boot into a DI/HALT.
-	// Skip restoring them when the current model is the Next.
-	classicPeripheralsOK := currentModel != roms.ModelNext && !isZX8x(currentModel) && currentModel != roms.ModelSAM
-	if cfg.Disciple && classicPeripheralsOK {
-		if err := emu.peripherals.EnableDisciple("roms"); err != nil {
-			slog.Warn("config: enable Disciple failed", "err", err)
-		} else {
-			dev := emu.peripherals.GetDisciple()
-			emu.cpu.PreFetchHook = dev.PreFetchHook
-			emu.cpu.PostFetchHook = dev.PostFetchHook
-			peripheralNeedsReboot = true
-		}
-	}
-	if cfg.Multiface != "" && classicPeripheralsOK {
-		variant := configStringToMultifaceVariant(cfg.Multiface)
-		if err := emu.peripherals.EnableMultiface(variant, "roms"); err != nil {
-			slog.Warn("config: enable Multiface failed", "variant", cfg.Multiface, "err", err)
-		} else {
-			peripheralNeedsReboot = true
-		}
-	}
-	if cfg.Interface1 {
-		if err := emu.enableInterface1(); err != nil {
-			slog.Warn("config: enable Interface 1 failed", "err", err)
-		} else {
-			peripheralNeedsReboot = true
-		}
-	}
-	if cfg.KempstonMouse {
-		emu.peripherals.EnableKempstonMouse()
-	}
-	if cfg.ZXPrinter {
-		emu.peripherals.EnableZXPrinter()
-	}
-	if emu.speccyDAC != nil && classicPeripheralsOK {
-		emu.speccyDAC.SetSpecDrum(cfg.SpecDrum)
-		emu.speccyDAC.SetCovox(cfg.Covox)
-	}
-	if peripheralNeedsReboot {
+	// Restore peripheral enable states. DISCiPLE / Multiface / IF1 changes
+	// need a cold boot to install their hooks correctly.
+	if emu.restorePeripherals(cfg) {
 		emu.reboot()
+	}
+	// After the peripherals, whose reset would undo the disk's boot.
+	if flags.trdPath != "" {
+		if err := emu.mountTRD(0, flags.trdPath); err != nil {
+			slog.Error("failed to mount --trd image", "err", err)
+			os.Exit(1)
+		}
+		slog.Info("mounted TR-DOS disk in drive A", "path", flags.trdPath)
 	}
 
 	// Install fast tape loading trap (no-op until a tape is loaded).
@@ -3193,80 +3198,35 @@ func main() {
 	// switch crosses the ZX80/ZX81 boundary, because those machines have no ULA
 	// or peripheral manager and so cannot use the in-place mem.SwitchModel path
 	// that switches between Spectrum models.
-	rebuildEmulatorCore := func(newModel roms.SpectrumModel) {
-		wasPaused := emu.paused.Load()
-		if !emu.paused.Load() {
-			emu.togglePause()
-		}
-		if currentModel == roms.ModelNext {
-			unwireNextSubsystems(emu)
-		}
+	rebuildEmulatorCore := func(newModel roms.SpectrumModel) bool {
+		// Built first, so a failure leaves the running machine untouched.
 		fresh, err := newEmulator(newModel)
 		if err != nil {
 			dialog.ShowError(fmt.Errorf("failed to switch to %s: %w", roms.GetModelName(newModel), err), w)
-			if !wasPaused {
-				emu.togglePause()
-			}
-			return
+			return false
 		}
 		// Everything from here mutates the live core, so hold it against the
-		// emulation goroutine — closing the outgoing ULA or swapping cpu/mem
-		// mid-frame is exactly the race. Deferred so the several error-path
-		// returns below all release it. dialog.ShowInformation and SetTitle
-		// only queue work for the UI thread, so holding across them is safe.
+		// emulation goroutine: closing the outgoing ULA or swapping cpu/mem
+		// mid-frame is exactly the race.
 		emu.coreMu.Lock()
 		defer emu.coreMu.Unlock()
-
-		// Stop the outgoing machine's audio devices before swapping the core,
-		// so we don't leak the old SAM SAA player (or the old ULA's player when
-		// crossing into a machine that has no ULA).
-		if emu.samAudio != nil {
-			_ = emu.samAudio.Close()
-			emu.samAudio, emu.samAudioBuf = nil, nil
+		emu.adoptCore(fresh)
+		emu.rdbg.attachCPU()
+		if emu.restorePeripherals(cfg) {
+			emu.rebootLocked()
 		}
-		if emu.ula != nil && fresh.ula == nil {
-			emu.ula.Close()
-		}
-		emu.cpu = fresh.cpu
-		emu.mem = fresh.mem
-		emu.ula = fresh.ula
-		emu.kbd = fresh.kbd
-		emu.peripherals = fresh.peripherals
-		emu.zx8x = fresh.zx8x
-		emu.sam = fresh.sam
-		emu.samAudio = fresh.samAudio
-		// fresh.speccyDAC is non-nil only for classic-Spectrum targets
-		// (nil for ZX80/ZX81/SAM) — carry it over so the Peripherals
-		// menu's SpecDrum/Covox items track the NEW core's DAC instead
-		// of staying nil/stale from before the switch.
-		emu.speccyDAC = fresh.speccyDAC
-		// betaDisk is always nil on a freshly-built core (lazily created
-		// by ensureBeta on first TR-DOS mount) — drop any stale interface
-		// left over from before the switch. Without this, a Beta
-		// interface mounted before crossing into ZX80/ZX81/SAM and back
-		// would be "reused" by ensureBeta without ever being rewired to
-		// the new mem/ula/cpu, so a later TRD mount would silently not
-		// take effect.
-		emu.betaDisk = fresh.betaDisk
-		emu.model = newModel
-		emu.nextEsxdos, emu.nextDAC, emu.nextRegs = fresh.nextEsxdos, fresh.nextDAC, fresh.nextRegs
-		emu.nextPalette, emu.nextTilemap, emu.nextCopper = fresh.nextPalette, fresh.nextTilemap, fresh.nextCopper
-		emu.nextSprites, emu.nextLayer2 = fresh.nextSprites, fresh.nextLayer2
-		emu.nextAY, emu.nextDMA, emu.nextDivMMC = fresh.nextAY, fresh.nextDMA, fresh.nextDivMMC
-		emu.nextClipWindows, emu.nextReset = fresh.nextClipWindows, fresh.nextReset
 		currentModel = newModel
-		saveConfig()
-		w.SetTitle(fmt.Sprintf("ZX Spectrum Emulator %s - %s", version.Version, roms.GetModelName(newModel)))
-		if !wasPaused {
-			emu.togglePause()
-		}
-		slog.Info("model switched (core rebuilt)", "model", roms.GetModelName(newModel))
-		dialog.ShowInformation("Model Changed", fmt.Sprintf("Successfully switched to %s.", roms.GetModelName(newModel)), w)
+		return true
 	}
+
+	// updatePeripheralMenu refreshes the Peripherals menu's labels. Assigned
+	// where that menu is built; what is available changes with the machine.
+	updatePeripheralMenu := func() {}
 
 	var switchModel func(newModel roms.SpectrumModel)
 	switchModel = func(newModel roms.SpectrumModel) {
 		slog.Info("switching model", "to", roms.GetModelName(newModel))
+		emu.endRZXSessions()
 
 		// Pre-flight for ModelNext: surface a friendly dialog when
 		// the distro ROM isn't installed, rather than letting the
@@ -3289,8 +3249,23 @@ func main() {
 		// entirely (own memory/IO, no Spectrum ULA), so rebuild the core instead
 		// of the in-place Spectrum↔Spectrum paging swap below.
 		if isZX8x(newModel) || emu.zx8x != nil || newModel == roms.ModelSAM || emu.sam != nil {
-			rebuildEmulatorCore(newModel)
-			return
+			// The Next's wiring closes over the emulator it is built for, so
+			// it is never adopted from another: cross to a 48K, then switch
+			// that in place below.
+			target := newModel
+			if newModel == roms.ModelNext {
+				target = roms.Model48K
+			}
+			if !rebuildEmulatorCore(target) {
+				return
+			}
+			if newModel != roms.ModelNext {
+				saveConfig()
+				updatePeripheralMenu()
+				slog.Info("model switched (core rebuilt)", "model", roms.GetModelName(newModel))
+				dialog.ShowInformation("Model Changed", fmt.Sprintf("Successfully switched to %s.", roms.GetModelName(newModel)), w)
+				return
+			}
 		}
 
 		// Pause emulation during switch
@@ -3365,6 +3340,8 @@ func main() {
 		if newModel != roms.Model48K && emu.peripherals.IsInterface2CartridgeInserted() {
 			emu.peripherals.RemoveInterface2Cartridge()
 		}
+		emu.refitClassicInterfaces()
+		emu.restorePeripherals(cfg)
 
 		currentModel = newModel
 		saveConfig()
@@ -3376,8 +3353,7 @@ func main() {
 		// the fields, but the model just changed).
 		configureClassicIntTiming(emu.cpu, newModel)
 
-		// Update window title to show current model
-		w.SetTitle(fmt.Sprintf("ZX Spectrum Emulator %s - %s", version.Version, roms.GetModelName(currentModel)))
+		updatePeripheralMenu()
 
 		// Resume emulation if it was running
 		if !wasPaused {
@@ -3388,25 +3364,58 @@ func main() {
 		dialog.ShowInformation("Model Changed", fmt.Sprintf("Successfully switched to %s\n\nThe emulator has been automatically rebooted with the new ROM.", roms.GetModelName(currentModel)), w)
 	}
 
-	// ensureModelForSnapshot puts the machine on a stock 128K before applying
-	// a plain 128K snapshot loaded from a user file, when the current model
-	// can't run one as-is:
-	//   - 48K has no bank paging at all, so the banks can't be placed;
-	//   - +2A/+3 use a different paging scheme (port $1FFD) that a plain 128K
-	//     snapshot doesn't carry, so it pages wrongly and crashes a few
-	//     seconds in.
-	// 128K/+2/Pentagon already page a 128K snapshot correctly, so they're left
-	// alone. Reuses the fully-wired model switch (ROM reload + AY re-wire).
-	// Only file loads need this; in-session restores (RZX/quick-save) already
-	// match the running model.
-	ensureModelForSnapshot := func(snap *snapshot.Snapshot) {
-		if !snap.Memory.Is128K {
-			return
+	// ensureModel moves the machine to the model a file needs before it is
+	// applied, using the fully-wired model switch (ROM reload + AY re-wire).
+	// It refuses rather than throw away a disk the user has not saved.
+	ensureModel := func(want roms.SpectrumModel) error {
+		if want == emu.model {
+			return nil
 		}
-		switch emu.mem.GetCurrentModel() {
-		case roms.Model48K, roms.ModelPlus2A, roms.ModelPlus3:
-			switchModel(roms.Model128K)
+		if lost := emu.unsavedOnSwitch(want); len(lost) > 0 {
+			return fmt.Errorf("this file needs the %s, and switching would lose unsaved changes on %s: save or eject first",
+				roms.GetModelName(want), strings.Join(lost, ", "))
 		}
+		switchModel(want)
+		if emu.model != want {
+			return fmt.Errorf("this file needs the %s", roms.GetModelName(want))
+		}
+		return nil
+	}
+
+	// loadSnapshot loads a snapshot file, moving to the machine it needs.
+	loadSnapshot := func(path string) (*snapshot.Snapshot, error) {
+		snap := snapshot.New()
+		if err := snap.Load(path); err != nil {
+			return nil, fmt.Errorf("load snapshot: %w", err)
+		}
+		emu.endRZXSessions()
+		if err := ensureModel(snap.ModelFor(emu.model)); err != nil {
+			return nil, err
+		}
+		if err := applySnapshotToEmulator(emu, snap); err != nil {
+			return nil, fmt.Errorf("apply snapshot: %w", err)
+		}
+		slog.Info("snapshot loaded", "format", getFormatName(snap.Format), "is128k", snap.Memory.Is128K, "path", path)
+		return snap, nil
+	}
+
+	// playRZX starts an RZX recording, moving to the machine it was made on.
+	playRZX := func(path string) error {
+		file, err := rzx.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("load RZX: %w", err)
+		}
+		if err := emu.spectrumOnlyFeature(); err != nil {
+			return err
+		}
+		emu.endRZXSessions()
+		if err := ensureModel(rzxModel(file, emu.model)); err != nil {
+			return err
+		}
+		if err := emu.startRZXPlayback(file); err != nil {
+			return fmt.Errorf("start RZX playback: %w", err)
+		}
+		return nil
 	}
 
 	// loadFileByPath auto-detects file type by extension and routes
@@ -3450,15 +3459,9 @@ func main() {
 			}
 			return "tape", nil
 		case ".z80", ".sna", ".szx":
-			snap := snapshot.New()
-			if err := snap.Load(path); err != nil {
-				return "", fmt.Errorf("load snapshot: %w", err)
+			if _, err := loadSnapshot(path); err != nil {
+				return "", err
 			}
-			ensureModelForSnapshot(snap)
-			if err := applySnapshotToEmulator(emu, snap); err != nil {
-				return "", fmt.Errorf("apply snapshot: %w", err)
-			}
-			slog.Info("snapshot loaded", "format", getFormatName(snap.Format), "is128k", snap.Memory.Is128K, "path", path)
 			return "snapshot", nil
 		case ".p", ".81":
 			if emu.zx8x == nil || emu.model != roms.ModelZX81 {
@@ -3495,6 +3498,9 @@ func main() {
 			}
 			return "ZX80 program", nil
 		case ".opd":
+			if emu.opusDiskModified(0) {
+				return "", fmt.Errorf("unsaved changes on Opus disk 1: save or eject it first")
+			}
 			rebooted, err := emu.mountOPD(0, path)
 			if err != nil {
 				return "", fmt.Errorf("load OPD: %w", err)
@@ -3503,12 +3509,8 @@ func main() {
 				"reset", rebooted)
 			return "Opus disk", nil
 		case ".rzx":
-			file, err := rzx.ReadFile(path)
-			if err != nil {
-				return "", fmt.Errorf("load RZX: %w", err)
-			}
-			if err := emu.startRZXPlayback(file); err != nil {
-				return "", fmt.Errorf("start RZX playback: %w", err)
+			if err := playRZX(path); err != nil {
+				return "", err
 			}
 			return "RZX recording", nil
 		case ".nex":
@@ -3532,6 +3534,8 @@ func main() {
 			// with the user, then import and launch.
 			emu.confirmImportNex(filepath.Base(path), data)
 			return "Loading " + filepath.Base(path) + " via NextZXOS…", nil
+		case ".dsk", ".trd", ".mgt", ".img", ".sad", ".udi", ".mdr", ".rom":
+			return "", fmt.Errorf("%s files go into a particular drive or slot: use File → Tapes, Disks & Cartridges, or File → Microdrives for .mdr", ext)
 		default:
 			return "", fmt.Errorf("unrecognised file extension %q (supported: .tap .tzx .z80 .sna .szx .rzx .opd .p .o .zip; .nex requires Next mode)", ext)
 		}
@@ -3602,6 +3606,20 @@ func main() {
 	// screen container's layout in place; assigned where the container is built.
 	var aspectScreen *fyne.Container
 
+	// switchMachine is switchModel for the Machine menu, asking first when
+	// the switch would discard a disk or cartridge the guest has written to.
+	switchMachine := func(newModel roms.SpectrumModel) {
+		confirmDiscard(w, "Switch Machine", emu.unsavedOnSwitch(newModel), func() { switchModel(newModel) })
+	}
+
+	// Guest writes to a disk or cartridge live only in the mounted image
+	// until they are saved, so quitting asks before it discards them.
+	quit := func() { confirmDiscard(w, "Quit", emu.unsavedMedia(), w.Close) }
+	w.SetCloseIntercept(quit)
+	// Supplied because the toolkit's own Quit item skips the intercept.
+	quitItem := fyne.NewMenuItem("Quit", quit)
+	quitItem.IsQuit = true
+
 	mainMenu := fyne.NewMainMenu(
 		fyne.NewMenu("File",
 			fyne.NewMenuItem("Quick Save State (F2)", func() {
@@ -3664,9 +3682,9 @@ func main() {
 							return
 						}
 
-						// Validate size: 16KB for system ROMs, 8KB for peripheral ROMs
-						if len(data) != 16384 && len(data) != 8192 {
-							dialog.ShowError(fmt.Errorf("invalid ROM size: %d bytes (expected 16384 or 8192)", len(data)), w)
+						// This replaces the machine's own ROM, which is 16 KB.
+						if len(data) != 16384 {
+							dialog.ShowError(fmt.Errorf("invalid ROM size: %d bytes (a system ROM is 16384)", len(data)), w)
 							return
 						}
 
@@ -3676,12 +3694,9 @@ func main() {
 							emu.togglePause()
 						}
 
-						if len(data) == 16384 {
-							// Replace the current model's primary ROM
-							page := emu.mem.GetROMPage(0)
-							if page != nil {
-								copy(page, data)
-							}
+						// Replace the current model's primary ROM
+						if page := emu.mem.GetROMPage(0); page != nil {
+							copy(page, data)
 						}
 
 						emu.reboot()
@@ -3706,30 +3721,13 @@ func main() {
 						if reader == nil {
 							return
 						}
-						slog.Info("snapshot selected", "path", reader.URI().Path())
-
-						// Load the snapshot
-						snap := snapshot.New()
-						if err := snap.Load(reader.URI().Path()); err != nil {
-							dialog.ShowError(fmt.Errorf("failed to load snapshot: %w", err), w)
-							_ = reader.Close()
-							return
-						}
-
-						// Bring the machine up to 128K first if this is a 128K
-						// snapshot (a 48K machine can't page its banks).
-						ensureModelForSnapshot(snap)
-
-						// Apply snapshot to emulator
-						if err := applySnapshotToEmulator(emu, snap); err != nil {
-							dialog.ShowError(fmt.Errorf("failed to apply snapshot: %w", err), w)
-							_ = reader.Close()
-							return
-						}
-
-						slog.Info("snapshot loaded", "format", getFormatName(snap.Format))
-						dialog.ShowInformation("Snapshot Loaded", fmt.Sprintf("Successfully loaded %s snapshot from:\n%s", getFormatName(snap.Format), reader.URI().Name()), w)
 						_ = reader.Close()
+						snap, err := loadSnapshot(reader.URI().Path())
+						if err != nil {
+							dialog.ShowError(err, w)
+							return
+						}
+						dialog.ShowInformation("Snapshot Loaded", fmt.Sprintf("Successfully loaded %s snapshot from:\n%s", getFormatName(snap.Format), reader.URI().Name()), w)
 					}, w)
 					fd.SetFilter(storage.NewExtensionFileFilter([]string{".z80", ".sna", ".szx"}))
 					showFileDialog(fd, w)
@@ -3744,7 +3742,19 @@ func main() {
 						if writer == nil {
 							return
 						}
-						slog.Info("snapshot save location selected", "path", writer.URI().Path())
+						_ = writer.Close()
+						// A name with no snapshot extension becomes a .szx,
+						// the format that keeps the most state.
+						path := writer.URI().Path()
+						if snapshot.DetectFormat(path) == snapshot.FormatUnknown {
+							path = ensureFileExt(path, ".szx")
+							if snapshot.DetectFormat(path) == snapshot.FormatUnknown {
+								_ = os.Remove(path) // the empty file the dialog made
+								dialog.ShowError(fmt.Errorf("%s.szx already exists: to replace it, type its full name", filepath.Base(path)), w)
+								return
+							}
+						}
+						slog.Info("snapshot save location selected", "path", path)
 
 						// createSnapshotFromEmulator takes coreMu, which the
 						// emulation goroutine holds for a whole frame, so the
@@ -3752,20 +3762,17 @@ func main() {
 						snap, err := createSnapshotFromEmulator(emu)
 						if err != nil {
 							dialog.ShowError(fmt.Errorf("failed to create snapshot: %w", err), w)
-							_ = writer.Close()
 							return
 						}
 
 						// Save the snapshot
-						if err := snap.Save(writer.URI().Path()); err != nil {
+						if err := snap.Save(path); err != nil {
 							dialog.ShowError(fmt.Errorf("failed to save snapshot: %w", err), w)
-							_ = writer.Close()
 							return
 						}
 
 						slog.Info("snapshot saved", "format", getFormatName(snap.Format))
-						dialog.ShowInformation("Snapshot Saved", fmt.Sprintf("Successfully saved %s snapshot to:\n%s", getFormatName(snap.Format), writer.URI().Name()), w)
-						_ = writer.Close()
+						dialog.ShowInformation("Snapshot Saved", fmt.Sprintf("Successfully saved %s snapshot to:\n%s", getFormatName(snap.Format), filepath.Base(path)), w)
 					}, w)
 					fd.SetFilter(storage.NewExtensionFileFilter([]string{".z80", ".sna", ".szx"}))
 					showFileDialog(fd, w)
@@ -3838,6 +3845,10 @@ func main() {
 			),
 			fileSubmenu("Tapes, Disks & Cartridges",
 				fyne.NewMenuItem("Load Tape (TAP)...", func() {
+					if err := emu.spectrumOnlyFeature(); err != nil {
+						dialog.ShowError(err, w)
+						return
+					}
 					fd := dialog.NewFileOpen(func(reader fyne.URIReadCloser, err error) {
 						if err != nil {
 							dialog.ShowError(err, w)
@@ -3862,6 +3873,10 @@ func main() {
 					showFileDialog(fd, w)
 				}),
 				fyne.NewMenuItem("Load Tape (TZX)...", func() {
+					if err := emu.spectrumOnlyFeature(); err != nil {
+						dialog.ShowError(err, w)
+						return
+					}
 					fd := dialog.NewFileOpen(func(reader fyne.URIReadCloser, err error) {
 						if err != nil {
 							dialog.ShowError(err, w)
@@ -3898,16 +3913,20 @@ func main() {
 					loadDiscipleDisk(emu, w, 1)
 				}),
 				fyne.NewMenuItem("Load Disk A...", func() {
-					loadPlus3Disk(emu, w, currentModel, 0)
+					confirmDiscard(w, "Replace Disk", modifiedOnly(emu.peripherals.Plus3DiskModified(0), "+3 disk A"),
+						func() { loadPlus3Disk(emu, w, currentModel, 0) })
 				}),
 				fyne.NewMenuItem("Load Disk B...", func() {
-					loadPlus3Disk(emu, w, currentModel, 1)
+					confirmDiscard(w, "Replace Disk", modifiedOnly(emu.peripherals.Plus3DiskModified(1), "+3 disk B"),
+						func() { loadPlus3Disk(emu, w, currentModel, 1) })
 				}),
 				fyne.NewMenuItem("Load Opus Disk 1 (.OPD)...", func() {
-					loadOPDDisk(emu, w, 0)
+					confirmDiscard(w, "Replace Opus Disk", modifiedOnly(emu.opusDiskModified(0), "Opus disk 1"),
+						func() { loadOPDDisk(emu, w, 0) })
 				}),
 				fyne.NewMenuItem("Load Opus Disk 2 (.OPD)...", func() {
-					loadOPDDisk(emu, w, 1)
+					confirmDiscard(w, "Replace Opus Disk", modifiedOnly(emu.opusDiskModified(1), "Opus disk 2"),
+						func() { loadOPDDisk(emu, w, 1) })
 				}),
 				fyne.NewMenuItem("Save Opus Disk 1 As...", func() {
 					saveOPDDisk(emu, w, 0)
@@ -3946,10 +3965,12 @@ func main() {
 					savePlus3Disk(emu, w, 1)
 				}),
 				fyne.NewMenuItem("Eject Disk A", func() {
-					emu.peripherals.EjectPlus3Disk(0)
+					confirmDiscard(w, "Eject Disk", modifiedOnly(emu.peripherals.Plus3DiskModified(0), "+3 disk A"),
+						func() { emu.peripherals.EjectPlus3Disk(0) })
 				}),
 				fyne.NewMenuItem("Eject Disk B", func() {
-					emu.peripherals.EjectPlus3Disk(1)
+					confirmDiscard(w, "Eject Disk", modifiedOnly(emu.peripherals.Plus3DiskModified(1), "+3 disk B"),
+						func() { emu.peripherals.EjectPlus3Disk(1) })
 				}),
 				func() *fyne.MenuItem {
 					wpA := false
@@ -4009,13 +4030,8 @@ func main() {
 						}
 						path := reader.URI().Path()
 						_ = reader.Close()
-						file, err := rzx.ReadFile(path)
-						if err != nil {
-							dialog.ShowError(fmt.Errorf("failed to load RZX: %w", err), w)
-							return
-						}
-						if err := emu.startRZXPlayback(file); err != nil {
-							dialog.ShowError(fmt.Errorf("failed to start RZX playback: %w", err), w)
+						if err := playRZX(path); err != nil {
+							dialog.ShowError(err, w)
 							return
 						}
 						dialog.ShowInformation("RZX Playback", fmt.Sprintf("Playing back:\n%s", filepath.Base(path)), w)
@@ -4027,6 +4043,10 @@ func main() {
 					emu.stopRZXPlayback()
 				}),
 				fyne.NewMenuItem("Start RZX Recording...", func() {
+					if err := emu.spectrumOnlyFeature(); err != nil {
+						dialog.ShowError(err, w)
+						return
+					}
 					fd := dialog.NewFileSave(func(writer fyne.URIWriteCloser, err error) {
 						if err != nil {
 							dialog.ShowError(err, w)
@@ -4105,6 +4125,10 @@ func main() {
 			),
 			fileSubmenu("Save Tape",
 				fyne.NewMenuItem("Save Tape (TAP)...", func() {
+					if err := emu.spectrumOnlyFeature(); err != nil {
+						dialog.ShowError(err, w)
+						return
+					}
 					tp := emu.ula.GetTapePlayer()
 					if tp == nil || tp.BlockCount() == 0 {
 						dialog.ShowInformation("Save Tape", "No tape loaded.", w)
@@ -4130,6 +4154,10 @@ func main() {
 					showFileDialog(fd, w)
 				}),
 				fyne.NewMenuItem("Save Tape (TZX)...", func() {
+					if err := emu.spectrumOnlyFeature(); err != nil {
+						dialog.ShowError(err, w)
+						return
+					}
 					tp := emu.ula.GetTapePlayer()
 					if tp == nil || tp.BlockCount() == 0 {
 						dialog.ShowInformation("Save Tape", "No tape loaded.", w)
@@ -4183,6 +4211,10 @@ func main() {
 					return item
 				}(),
 				fyne.NewMenuItem("Tape Browser...", func() {
+					if err := emu.spectrumOnlyFeature(); err != nil {
+						dialog.ShowError(err, w)
+						return
+					}
 					tp := emu.ula.GetTapePlayer()
 					if tp == nil {
 						dialog.ShowInformation("Tape Browser", "No tape loaded.", w)
@@ -4244,6 +4276,10 @@ func main() {
 			func() *fyne.MenuItem {
 				item := fyne.NewMenuItem("Start Recording (WAV)...", nil)
 				item.Action = func() {
+					if err := emu.spectrumOnlyFeature(); err != nil {
+						dialog.ShowError(err, w)
+						return
+					}
 					if emu.ula.IsRecording() {
 						if err := emu.ula.StopRecording(); err != nil {
 							dialog.ShowError(fmt.Errorf("failed to stop recording: %w", err), w)
@@ -4303,20 +4339,22 @@ func main() {
 				fd.SetFilter(storage.NewExtensionFileFilter([]string{".png"}))
 				showFileDialog(fd, w)
 			}),
+			fyne.NewMenuItemSeparator(),
+			quitItem,
 		),
 		fyne.NewMenu("Machine",
-			fyne.NewMenuItem("48K", func() { switchModel(roms.Model48K) }),
-			fyne.NewMenuItem("128K", func() { switchModel(roms.Model128K) }),
-			fyne.NewMenuItem("+2", func() { switchModel(roms.ModelPlus2) }),
-			fyne.NewMenuItem("+2A", func() { switchModel(roms.ModelPlus2A) }),
-			fyne.NewMenuItem("+3", func() { switchModel(roms.ModelPlus3) }),
-			fyne.NewMenuItem("Pentagon 128", func() { switchModel(roms.ModelPentagon) }),
-			fyne.NewMenuItem("SAM Coupé", func() { switchModel(roms.ModelSAM) }),
+			fyne.NewMenuItem("48K", func() { switchMachine(roms.Model48K) }),
+			fyne.NewMenuItem("128K", func() { switchMachine(roms.Model128K) }),
+			fyne.NewMenuItem("+2", func() { switchMachine(roms.ModelPlus2) }),
+			fyne.NewMenuItem("+2A", func() { switchMachine(roms.ModelPlus2A) }),
+			fyne.NewMenuItem("+3", func() { switchMachine(roms.ModelPlus3) }),
+			fyne.NewMenuItem("Pentagon 128", func() { switchMachine(roms.ModelPentagon) }),
+			fyne.NewMenuItem("SAM Coupé", func() { switchMachine(roms.ModelSAM) }),
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItem("Sinclair ZX81", func() { switchModel(roms.ModelZX81) }),
-			fyne.NewMenuItem("Sinclair ZX80", func() { switchModel(roms.ModelZX80) }),
+			fyne.NewMenuItem("Sinclair ZX81", func() { switchMachine(roms.ModelZX81) }),
+			fyne.NewMenuItem("Sinclair ZX80", func() { switchMachine(roms.ModelZX80) }),
 			fyne.NewMenuItemSeparator(),
-			nextMenuItem(switchModel),
+			nextMenuItem(switchMachine),
 			cpuSpeedMenuItem(emu),
 		),
 		fyne.NewMenu("View",
@@ -4473,6 +4511,13 @@ func main() {
 				}
 			}
 
+			updatePeripheralMenu = func() {
+				fyne.Do(func() {
+					updateLabels()
+					w.MainMenu().Refresh()
+				})
+			}
+
 			discipleItem.Action = func() {
 				if emu.peripherals.IsDiscipleEnabled() {
 					emu.cpu.PreFetchHook = nil
@@ -4489,6 +4534,7 @@ func main() {
 						emu.reboot() // cold boot GDOS
 					}
 				}
+				cfg.Disciple = emu.peripherals.IsDiscipleEnabled()
 				saveConfig()
 				fyne.Do(func() {
 					updateLabels()
@@ -4504,6 +4550,10 @@ func main() {
 						dialog.ShowError(fmt.Errorf("failed to enable %s: %w", multiface.GetVariantName(variant), err), w)
 					}
 				}
+				cfg.Multiface = ""
+				if mf := emu.peripherals.GetMultiface(); mf != nil && emu.peripherals.IsMultifaceEnabled() {
+					cfg.Multiface = multifaceVariantToConfigString(mf.GetVariant())
+				}
 				saveConfig()
 				fyne.Do(func() {
 					updateLabels()
@@ -4515,7 +4565,7 @@ func main() {
 			mf128Item.Action = func() { toggleMF(multiface.Multiface128) }
 			mf3Item.Action = func() { toggleMF(multiface.Multiface3) }
 
-			if1Item.Action = func() {
+			toggleIF1 := func() {
 				if emu.peripherals.IsInterface1Enabled() {
 					emu.disableInterface1()
 				} else {
@@ -4523,11 +4573,16 @@ func main() {
 						dialog.ShowError(fmt.Errorf("failed to enable Interface 1: %w", err), w)
 					}
 				}
+				cfg.Interface1 = emu.peripherals.IsInterface1Enabled()
 				saveConfig()
 				fyne.Do(func() {
 					updateLabels()
 					w.MainMenu().Refresh()
 				})
+			}
+			// Taking the interface away takes its cartridges with it.
+			if1Item.Action = func() {
+				confirmDiscard(w, "Disable Interface 1", emu.unsavedMicrodrives(), toggleIF1)
 			}
 
 			selectJoystick := func(t JoystickType) {
@@ -4563,6 +4618,7 @@ func main() {
 				} else {
 					emu.peripherals.EnableKempstonMouse()
 				}
+				cfg.KempstonMouse = emu.peripherals.IsKempstonMouseEnabled()
 				saveConfig()
 				fyne.Do(func() {
 					updateLabels()
@@ -4576,6 +4632,7 @@ func main() {
 				} else {
 					emu.peripherals.EnableZXPrinter()
 				}
+				cfg.ZXPrinter = emu.peripherals.IsZXPrinterEnabled()
 				saveConfig()
 				fyne.Do(func() {
 					updateLabels()
@@ -4588,6 +4645,7 @@ func main() {
 					return
 				}
 				emu.speccyDAC.SetSpecDrum(!emu.speccyDAC.SpecDrumEnabled())
+				cfg.SpecDrum = emu.speccyDAC.SpecDrumEnabled()
 				saveConfig()
 				fyne.Do(func() {
 					updateLabels()
@@ -4600,6 +4658,7 @@ func main() {
 					return
 				}
 				emu.speccyDAC.SetCovox(!emu.speccyDAC.CovoxEnabled())
+				cfg.Covox = emu.speccyDAC.CovoxEnabled()
 				saveConfig()
 				fyne.Do(func() {
 					updateLabels()
@@ -4637,6 +4696,15 @@ func main() {
 					on := !emu.fastForwardLatched.Load()
 					emu.fastForwardLatched.Store(on)
 					item.Checked = on
+					fyne.Do(func() { w.MainMenu().Refresh() })
+				}
+				return item
+			}(),
+			func() *fyne.MenuItem {
+				item := fyne.NewMenuItem("Mute Sound", nil)
+				item.Action = func() {
+					item.Checked = !item.Checked
+					audio.SetMuted(item.Checked)
 					fyne.Do(func() { w.MainMenu().Refresh() })
 				}
 				return item

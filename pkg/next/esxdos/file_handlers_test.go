@@ -247,9 +247,9 @@ func TestFWriteCreatesFileWithExactContent(t *testing.T) {
 	// Path at 0x5000.
 	writeASCII(mem, 0x5000, "/created.txt")
 
-	// F_OPEN flags: write(0x02) + create(0x04) + truncate(0x10) = 0x16.
+	// F_OPEN flags: write(0x02) + create or truncate(0x0C) = 0x0E.
 	cpu.SetHL(0x5000)
-	cpu.B = 0x16
+	cpu.B = 0x0E
 	invokeAPI(d, cpu, mem, F_OPEN, 0x6000)
 	if cpu.F&z80.FLAG_C != 0 {
 		t.Fatalf("F_OPEN: CF set, error in A=%#x", cpu.A)

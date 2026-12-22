@@ -51,6 +51,12 @@ type TapePlayer struct {
 	// iterations still to run.
 	loopStack []tapeLoopFrame
 
+	// The open TZX 0x26 call, if any: the call block's index and the next
+	// sequence to run. callNext is zero when no call is open. The format
+	// forbids nesting, so one is enough.
+	callAt   int
+	callNext int
+
 	// is48K reports whether the host machine is a 48K, which is what TZX
 	// block 0x2A keys off. Nil means "not a 48K", so the block is a no-op.
 	is48K func() bool
@@ -103,6 +109,8 @@ const (
 	kindLoopStart                 // 0x24: begin a counted loop
 	kindLoopEnd                   // 0x25: end of the counted loop
 	kindSetLevel                  // 0x2B: force the EAR line to a level
+	kindCall                      // 0x26: call a sequence of blocks
+	kindReturn                    // 0x27: return from a called sequence
 )
 
 // playable reports whether the kind produces pulses. The rest are flow
@@ -143,7 +151,11 @@ type tapeBlock struct {
 	// most-significant first; usedBits gives the valid bits of the last byte.
 	sampleTStates uint16
 	// kindJump: signed block-relative offset (1 = the next block).
-	jumpOffset int16
+	jumpOffset int
+	// kindCall: the offsets to call, relative like jumpOffset.
+	calls []int
+	// kindJump / kindCall: position in the file, used while loading.
+	fileIndex int
 	// kindLoopStart: total number of iterations.
 	loopCount uint16
 	// kindSetLevel: the level to force the EAR line to.
@@ -154,6 +166,9 @@ type tapeBlock struct {
 func NewTapePlayer() *TapePlayer {
 	return &TapePlayer{pulseBlock: -1}
 }
+
+// tapBlockPauseMs is the gap between TAP blocks. The format records none.
+const tapBlockPauseMs = 1000
 
 // LoadTAP loads a TAP file into the tape player.
 func (tp *TapePlayer) LoadTAP(path string) error {
@@ -171,6 +186,7 @@ func (tp *TapePlayer) LoadTAPBytes(data []byte) error {
 	defer tp.mu.Unlock()
 
 	tp.blocks = nil
+	tp.resetFlow()
 	tp.blockIdx = 0
 	tp.pulseBlock = -1
 	tp.dataConsumed = false
@@ -181,7 +197,7 @@ func (tp *TapePlayer) LoadTAPBytes(data []byte) error {
 		if offset+blockLen > len(data) {
 			break
 		}
-		tp.blocks = append(tp.blocks, tapeBlock{data: data[offset : offset+blockLen]})
+		tp.blocks = append(tp.blocks, tapeBlock{data: data[offset : offset+blockLen], pause: tapBlockPauseMs})
 		offset += blockLen
 	}
 
@@ -241,12 +257,20 @@ func (tp *TapePlayer) Play() {
 	if len(tp.blocks) == 0 || tp.blockIdx >= len(tp.blocks) {
 		return
 	}
+	// Play on a stop block carries on past it. Any other flow control here
+	// is executed, not skipped.
+	if b := tp.blocks[tp.blockIdx]; b.kind == kindStop48K || (b.kind == kindPause && b.pause == 0) {
+		tp.blockIdx++
+	}
+	tp.earBit = false // before advance, which may set the level (0x2B)
+	if !tp.advance() {
+		return
+	}
 	tp.playing = true
 	tp.pulses, tp.dataPulses = tp.generatePulsesData(tp.blocks[tp.blockIdx])
 	tp.dataConsumed = false
 	tp.pulseBlock = tp.blockIdx
 	tp.pulseIdx = 0
-	tp.earBit = false
 }
 
 // Stop stops tape playback.
@@ -294,6 +318,12 @@ func (tp *TapePlayer) CurrentBlock() int {
 	return tp.blockIdx
 }
 
+// resetFlow abandons any open loop or call. The caller holds mu.
+func (tp *TapePlayer) resetFlow() {
+	tp.loopStack = nil
+	tp.callAt, tp.callNext = 0, 0
+}
+
 // Rewind resets the tape to the beginning.
 func (tp *TapePlayer) Rewind() {
 	tp.mu.Lock()
@@ -302,6 +332,7 @@ func (tp *TapePlayer) Rewind() {
 	tp.playing = false
 	tp.pulseBlock = -1
 	tp.dataConsumed = false
+	tp.resetFlow()
 }
 
 // NextBlock returns the bytes of the next tape block (without the leading
@@ -414,6 +445,10 @@ func (tp *TapePlayer) Blocks() []BlockSummary {
 			s.Type = "Loop end"
 		case b.kind == kindSetLevel:
 			s.Type = "Signal level"
+		case b.kind == kindCall:
+			s.Type = "Call"
+		case b.kind == kindReturn:
+			s.Type = "Return"
 		case b.turbo && b.pilotLen == 0:
 			s.Type = "Pure data"
 		case b.turbo:
@@ -504,6 +539,7 @@ func (tp *TapePlayer) SeekToBlock(idx int) {
 	tp.pulseBlock = -1
 	tp.dataConsumed = false
 	tp.pulseIdx = 0
+	tp.resetFlow()
 }
 
 // Update advances the tape state by the given number of T-states.
@@ -560,8 +596,10 @@ func (tp *TapePlayer) Update(tstates uint64) bool {
 	if tp.pulseIdx >= len(tp.pulses) {
 		tp.blockIdx++
 		if !tp.advance() {
+			// The last pulse's closing edge has only just happened: report
+			// it, or a tape with no trailing pause loses its final bit.
 			tp.playing = false
-			return false
+			return tp.earBit
 		}
 		tp.pulses, tp.dataPulses = tp.generatePulsesData(tp.blocks[tp.blockIdx])
 		tp.dataConsumed = false
@@ -682,16 +720,9 @@ func (tp *TapePlayer) generatePulsesData(blk tapeBlock) (pulses []uint32, dataPu
 	// Everything up to here is pilot/sync/data; the pause follows.
 	dataPulses = len(pulses)
 
-	// Trailing pause. TZX specifies a value in milliseconds; if zero we fall
-	// back to the legacy ~1 second silence used for TAP playback. We split
-	// the silence into uint16-sized chunks because pulse durations are
-	// stored as uint16 T-states.
-	pauseTStates := uint64(3500000) // ~1s default
-	if blk.pause > 0 {
-		// 3500 T-states per millisecond on a 3.5MHz Z80.
-		pauseTStates = uint64(blk.pause) * 3500
-	}
-	pulses = append(pulses, silencePulses(pauseTStates)...)
+	// Trailing pause in milliseconds, 3500 T-states each on a 3.5MHz Z80.
+	// Zero means the next block follows immediately, as the TZX spec says.
+	pulses = append(pulses, silencePulses(uint64(blk.pause)*3500)...)
 
 	return pulses, dataPulses
 }
@@ -793,7 +824,30 @@ func (tp *TapePlayer) advance() bool {
 		case kindJump:
 			// The offset is relative to the jump block itself: 1 is the
 			// following block, 0 would be the jump block again.
-			tp.blockIdx += int(blk.jumpOffset)
+			tp.blockIdx += blk.jumpOffset
+		case kindCall:
+			// A call inside a called sequence is skipped: nesting is not
+			// allowed, and following it would lose the way back.
+			if tp.callNext != 0 || len(blk.calls) == 0 {
+				tp.blockIdx++
+				break
+			}
+			tp.callAt, tp.callNext = tp.blockIdx, 1
+			tp.blockIdx += blk.calls[0]
+		case kindReturn:
+			// callAt can come from a saved state, so it is range checked.
+			if tp.callNext == 0 || tp.callAt < 0 || tp.callAt >= len(tp.blocks) {
+				tp.blockIdx++
+				break
+			}
+			calls := tp.blocks[tp.callAt].calls
+			if tp.callNext > 0 && tp.callNext < len(calls) {
+				tp.blockIdx = tp.callAt + calls[tp.callNext]
+				tp.callNext++
+				break
+			}
+			tp.blockIdx = tp.callAt + 1
+			tp.callNext = 0
 		case kindLoopStart:
 			if blk.loopCount == 0 {
 				tp.blockIdx++

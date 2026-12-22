@@ -63,6 +63,35 @@ type Disk struct {
 	Sides     int
 	Cylinders int
 	Tracks    [][]*Track // [head][cylinder]; nil entry = no such track
+
+	formatted bool // a track has been replaced since the last save
+}
+
+// Modified reports whether the disk has been written or formatted since it
+// was loaded or last saved.
+func (d *Disk) Modified() bool {
+	if d.formatted {
+		return true
+	}
+	for _, side := range d.Tracks {
+		for _, t := range side {
+			if t != nil && t.modified {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (d *Disk) clearModified() {
+	d.formatted = false
+	for _, side := range d.Tracks {
+		for _, t := range side {
+			if t != nil {
+				t.modified = false
+			}
+		}
+	}
 }
 
 // Track returns the track at the given head/cylinder, or nil if absent.
@@ -109,6 +138,7 @@ func (d *Disk) FormatTrack(head, cylinder int, sectors []Sector) error {
 	}
 	b.gap4Add()
 	d.Tracks[head][cylinder] = tr
+	d.formatted = true
 	return nil
 }
 

@@ -39,11 +39,15 @@ File-menu items instead.
 
 ```
 go test -short ./...     # full suite minus the Cringle exercisers
-go test ./...            # everything; the exercisers alone are ~2 min of it
+make test                # everything; the exercisers alone are ~2 min of it
 make race                # race detector, see below
 go vet ./...
 go build ./...
 ```
+
+Use `make test`, not a bare `go test ./...`, once the Next ROMs and an SD card
+are installed: the boot tests they unskip take `cmd/zx_go` past `go test`'s
+10-minute default timeout, and the target raises it.
 
 Three test gating levels exist:
 1. **Default** (`go test`) — runs everything.

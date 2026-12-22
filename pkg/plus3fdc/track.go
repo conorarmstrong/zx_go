@@ -97,6 +97,8 @@ type Track struct {
 	data   []byte // Track byte stream
 	clocks []byte // Clock-mark bitmap (1 bit per byte of data)
 	weak   []byte // Weak-data bitmap
+
+	modified bool // a sector has been written since the last save
 }
 
 // newTrack allocates a Track with the given byte capacity and zeroes the
@@ -450,6 +452,7 @@ func (t *Track) Bytes() []byte {
 // with the given bytes. Used by peripheral packages that implement
 // write-sector operations.
 func (t *Track) WriteData(pos int, data []byte) {
+	t.modified = true
 	for i, b := range data {
 		if pos+i >= t.bpt {
 			break

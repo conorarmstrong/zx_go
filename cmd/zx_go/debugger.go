@@ -374,6 +374,14 @@ func newRemoteDebugger(emu *emulator, port int, pauseAtStart bool, historySize i
 	if port <= 0 {
 		return nil
 	}
+	// Loopback only: the protocol has no authentication. Listen before
+	// touching the machine, so a busy port leaves no pause nothing can lift.
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		slog.Error("debugger: listen failed", "addr", addr, "err", err)
+		return nil
+	}
 	d := &remoteDebugger{
 		emu:          emu,
 		resumeCh:     make(chan struct{}, 1),
@@ -396,6 +404,26 @@ func newRemoteDebugger(emu *emulator, port int, pauseAtStart bool, historySize i
 			}
 		}
 		d.history = emu.debugHistory
+	}
+	if pauseAtStart {
+		d.paused.Store(true)
+	}
+	d.attachCPU()
+	d.listener = ln
+	slog.Info("debugger listening", "port", port, "pauseAtStart", pauseAtStart)
+	go d.acceptLoop()
+	return d
+}
+
+// attachCPU installs the debugger's per-CPU hooks on the emulator's current
+// CPU. A machine switch replaces emu.cpu, so the caller runs it again then,
+// holding coreMu (the call from newRemoteDebugger precedes the frame loop).
+func (d *remoteDebugger) attachCPU() {
+	if d == nil {
+		return
+	}
+	emu := d.emu
+	if d.history != nil {
 		wide := d.history.Wide()
 		// Pre-fetch hook records every M1 fetch into the ring. Hot
 		// path: ~1M fetches/sec at 28 MHz Z80N, so the entry
@@ -411,9 +439,6 @@ func newRemoteDebugger(emu *emulator, port int, pauseAtStart bool, historySize i
 			c.BranchFrom = 0
 			d.history.Push(e)
 		})
-	}
-	if pauseAtStart {
-		d.paused.Store(true)
 	}
 	// BreakpointCheck returns true to pause ExecuteFrame. Hot
 	// path — every M1 fetch goes through here. Reads are
@@ -550,16 +575,6 @@ func newRemoteDebugger(emu *emulator, port int, pauseAtStart bool, historySize i
 		}
 		return true
 	}
-	addr := fmt.Sprintf(":%d", port)
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		slog.Error("debugger: listen failed", "addr", addr, "err", err)
-		return nil
-	}
-	d.listener = ln
-	slog.Info("debugger listening", "port", port, "pauseAtStart", pauseAtStart)
-	go d.acceptLoop()
-	return d
 }
 
 func (d *remoteDebugger) acceptLoop() {
@@ -604,7 +619,7 @@ func (d *remoteDebugger) WaitIfPaused() {
 			// bulk-frame execution: the frame-boundary INT pulse
 			// fires at the right T-state, IFF1 IRQ acceptance happens
 			// at the M1 sample point, HALT can be exited on /INT.
-			d.emu.cpu.StepInstructionWithIRQ()
+			d.stepCPU()
 			d.paused.Store(true)
 			d.signalPauseAck()
 			select {
@@ -632,6 +647,33 @@ func (d *remoteDebugger) WaitIfPaused() {
 			// (e.g. set-breakpoint) don't get lost if the channel
 			// was already full.
 		}
+	}
+}
+
+// stepCPU executes one instruction. The ZX80/ZX81 generate their interrupts
+// outside the CPU, so they step through the machine.
+func (d *remoteDebugger) stepCPU() {
+	if d.emu.zx8x != nil {
+		d.emu.zx8x.Step()
+		return
+	}
+	d.emu.cpu.StepInstructionWithIRQ()
+}
+
+// resume lets a paused machine run. Stopped on a breakpoint, it first steps off
+// it, or the breakpoint would fire again at once. A running machine is the
+// loop goroutine's alone to step.
+func (d *remoteDebugger) resume() {
+	if d.paused.Load() && d.emu != nil {
+		if _, ok := d.bpset().Lookup(d.emu.cpu.PC); ok {
+			d.stepCPU()
+		}
+	}
+	d.paused.Store(false)
+	d.stepping.Store(false)
+	select {
+	case d.resumeCh <- struct{}{}:
+	default:
 	}
 }
 
@@ -860,6 +902,10 @@ var commandsNeedingPause = map[string]bool{
 	"wr":                   true,
 	"list-watches":         true,
 	"clear-watch":          true,
+	"step":                 true,
+	"s":                    true,
+	"forward":              true,
+	"f":                    true,
 	"step-over":            true,
 	"n":                    true,
 	"next":                 true,
@@ -1009,19 +1055,7 @@ func (d *remoteDebugger) handleCommand(line string) string {
 		}
 		return "OK paused"
 	case "continue", "cont", "c", "run", "r":
-		// If we're resuming directly from a breakpoint, single-step
-		// over the current instruction so the BP doesn't immediately
-		// re-fire on the same PC. This is the standard "skip the BP
-		// we just hit" pattern; without it `continue` is a no-op.
-		if _, ok := d.bpset().Lookup(d.emu.cpu.PC); ok {
-			d.emu.cpu.StepInstructionWithIRQ()
-		}
-		d.paused.Store(false)
-		d.stepping.Store(false)
-		select {
-		case d.resumeCh <- struct{}{}:
-		default:
-		}
+		d.resume()
 		return "OK continuing"
 	case "step-over", "n", "next":
 		return d.cmdStepOver()
@@ -1228,6 +1262,9 @@ func (d *remoteDebugger) handleCommand(line string) string {
 	}
 	return "ERR unknown command (try `help`)"
 }
+
+// errNoULA answers commands that need the ULA on the SAM and ZX80/ZX81.
+const errNoULA = "ERR this machine has no ULA"
 
 func (d *remoteDebugger) fmtRegisters() string {
 	c := d.emu.cpu

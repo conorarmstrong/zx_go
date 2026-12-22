@@ -40,9 +40,11 @@ var commandsInvalidatingReverse = map[string]bool{
 	"step": true, "s": true,
 	"step-over": true, "n": true, "next": true,
 	"forward": true, "f": true,
-	"cold-reset":  true,
-	"tt-rewind":   true,
-	"replay-back": true,
+	"cont-until": true, "continue-until": true,
+	"bp-first-entry": true,
+	"cold-reset":     true,
+	"tt-rewind":      true,
+	"replay-back":    true,
 }
 
 // reverseCursor returns the live cursor, creating one at the newest

@@ -132,7 +132,9 @@ is rejected.
 Saving from BASIC writes into the mounted image, not straight back to the
 `.opd` file, so running a game disk can never damage it. To keep what you
 saved, use **File → Save Opus Disk 1 As...**. Ejecting a disk with unsaved
-changes asks first.
+changes asks first, and so does anything else that would discard them:
+replacing the disk, switching machine, or closing the window. The same goes for
++3 disks and Microdrive cartridges.
 
 To format, use `FORMAT 1;"name"` (FORMAT is extended mode, SYMBOL SHIFT + 0).
 The ROM asks `Destroy "..."?` first — press Y. A full 40-track format takes a
@@ -179,7 +181,8 @@ There are two independent mechanisms:
 
 The fastest way to bookmark a moment. **F2** writes the whole machine to a
 single quick-save slot; **F4** restores it. They're also in the **File** menu
-("Quick Save State" / "Quick Load State").
+("Quick Save State" / "Quick Load State"). The title bar says "State saved" or
+"State loaded" for a moment, or why it could not.
 
 The slot lives in your user config directory and survives restarts, so you can
 quit, come back, and press F4 to pick up where you were.
@@ -196,14 +199,21 @@ Next's 2 MB and its NextRegs, the SAM's paging and SAA1099, or the ZX81's
 CPU-generated display — so those machines save the emulator's own full-machine
 capture instead, the same one the rewind ring takes. That format is ours and is
 **not portable**: it holds each emulated device's internal state, so it is a
-save state for this build rather than an interchange file. Loading one into a
-different machine is refused, and the message says which machine it came from.
+save state for this build rather than an interchange file.
+
+Loading a state into a machine that cannot run it is refused, and the message
+says which machine it came from.
 
 ### Named snapshots
 
 File → **Save Snapshot…** writes a `.szx` / `.z80` / `.sna` file you name and
-keep. Use these for permanent saves and for sharing a state with others. Load
-them back via File → Load Snapshot.
+keep. Use these for permanent saves and for sharing a state with others. A name
+typed without an extension is saved as `.szx`. Load them back via File → Load
+Snapshot.
+
+`.szx` and `.z80` record which machine they were taken on and the sound chip's
+registers, so loading one moves zx_go to that machine when the current one
+cannot run it, and music carries on. `.sna` has no room for either.
 
 ---
 
@@ -268,8 +278,9 @@ zx_go mixes all sound sources sample-accurately:
   digi-speech land on the right T-state.
 - The **Spectrum Next's** four built-in DACs are always active in Next mode.
 
-**Record (WAV)** under File captures the audio to a file. **Mute** everything
-with `--no-sound` at launch (handy for long debugger sessions).
+**Record (WAV)** under File captures the audio to a file. **Emulator → Mute
+Sound** silences the output; a WAV recording in progress keeps the sound.
+`--no-sound` at launch leaves the audio system off altogether.
 
 ---
 
@@ -321,7 +332,9 @@ on `P` on the ZX81. Details and the per-machine keymap:
 ## 11. Tools & extras
 
 - **Emulator → Reboot** — cold-restart the current machine.
-- **Emulator → Pause/Resume**.
+- **Emulator → Pause/Resume**. The title bar shows "(Paused)" while the
+  machine is stopped.
+- **Emulator → Mute Sound**.
 - **Emulator → Fast Forward**, or hold **F9**: run as fast as your computer
   allows, up to 64 times real speed, with the sound muted. Handy for long
   intros and loading screens. It waits while a tape autostart is typing.
@@ -329,7 +342,8 @@ on `P` on the ZX81. Details and the per-machine keymap:
 - **Emulator → Debugger** — opens the built-in debugger (breakpoints, memory,
   registers, time-travel, and much more — see [DEBUGGER.md](../DEBUGGER.md)).
 - **RZX** (File) — open and play back input recordings, or record your own;
-  rollback to the last snapshot during playback.
+  rollback to the last snapshot during playback. Resetting, switching machine or
+  loading something else ends the session, saving a recording in progress.
 - **Emulator → ROM Info / Peripheral Status** — what's loaded and what's
   enabled.
 - **Help → About zx_go** — version and credits.
@@ -357,7 +371,8 @@ on `P` on the ZX81. Details and the per-machine keymap:
   starts itself; if you inserted it with Load Tape, type `LOAD ""` on the 48K
   or choose *Tape Loader* from the 128 boot menu.
   Protected titles may need the Speedlock Workaround.
-- **No sound** — check you didn't launch with `--no-sound`; for SpecDrum/Covox
+- **No sound** — check Emulator → Mute Sound, and that you didn't launch with
+  `--no-sound`; for SpecDrum/Covox
   titles, enable the matching peripheral.
 - **The Next won't boot / black screen** — you almost certainly need to install
   the Next ROMs and set an SD card first ([§8](#8-spectrum-next)).

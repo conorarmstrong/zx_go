@@ -1,6 +1,8 @@
 package main
 
 import (
+	"flag"
+	"fmt"
 	"image/png"
 	"log/slog"
 	"os"
@@ -96,6 +98,12 @@ func (e *emulator) samSetKey(name fyne.KeyName, pressed bool) {
 // headless verification path for the SAM (skips the Spectrum instrumentation in
 // runHeadless, which is bound to the Spectrum memory).
 func runSAMHeadless(f *cliFlags) {
+	var set []string
+	flag.Visit(func(fl *flag.Flag) { set = append(set, fl.Name) })
+	if err := samHeadlessFlagError(set); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	emu, err := newSamEmulator()
 	if err != nil {
 		slog.Error("sam: emulator construction failed", "err", err)
@@ -122,6 +130,27 @@ func runSAMHeadless(f *cliFlags) {
 		}
 		slog.Info("sam: wrote screenshot", "path", f.saveScreen)
 	}
+}
+
+// samHeadlessFlags are the flags runSAMHeadless honours. It never makes a
+// sound, so --no-sound holds too.
+var samHeadlessFlags = map[string]bool{
+	"sam": true, "headless": true, "frames": true, "save-screen": true,
+	"log-level": true, "no-sound": true,
+}
+
+// samHeadlessFlagError reports flags that --sam --headless would ignore.
+func samHeadlessFlagError(set []string) error {
+	var bad []string
+	for _, name := range set {
+		if !samHeadlessFlags[name] {
+			bad = append(bad, "--"+name)
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	return fmt.Errorf("--sam --headless does not support %s", strings.Join(bad, ", "))
 }
 
 // samDiskExtensions is what the SAM disk file picker offers.

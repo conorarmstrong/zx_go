@@ -95,6 +95,12 @@ func (pm *PeripheralManager) SavePlus3Disk(drive int, path string) error {
 	return pm.plus3fdc.SaveDisk(drive, path)
 }
 
+// Plus3DiskModified reports whether the disk in the given +3 drive holds
+// guest writes that have not been saved.
+func (pm *PeripheralManager) Plus3DiskModified(drive int) bool {
+	return pm.plus3fdc.DiskModified(drive)
+}
+
 // SetPlus3WriteProtect toggles the per-drive write-protect flag.
 func (pm *PeripheralManager) SetPlus3WriteProtect(drive int, wp bool) {
 	pm.plus3fdc.SetWriteProtect(drive, wp)
@@ -371,7 +377,20 @@ func (pm *PeripheralManager) SaveMicrodrive(which int, path string) error {
 	if cart == nil {
 		return fmt.Errorf("microdrive %d has no cartridge", which+1)
 	}
-	return cart.WriteFile(path)
+	if err := cart.WriteFile(path); err != nil {
+		return err
+	}
+	pm.if1.ULA.Bus.Drive(which).Modified = false
+	return nil
+}
+
+// MicrodriveModified reports whether the cartridge in drive `which` holds
+// guest writes that have not been saved.
+func (pm *PeripheralManager) MicrodriveModified(which int) bool {
+	if pm.if1 == nil || pm.if1.Cartridge(which) == nil {
+		return false
+	}
+	return pm.if1.ULA.Bus.Drive(which).Modified
 }
 
 // InsertMicrodrive places the supplied cartridge into the IF1's

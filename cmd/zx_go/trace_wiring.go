@@ -83,7 +83,7 @@ func installTraceHooks(emu *emulator, f *cliFlags) (trace.Emitter, func()) {
 	// ReadPort fire the callback for every access that completes
 	// through the ULA dispatch. Filter to the "interesting" ports
 	// so trace volume stays manageable.
-	if f.traceChannels.Ports {
+	if f.traceChannels.Ports && emu.ula != nil {
 		cpu := emu.cpu
 		emu.ula.SetPortTracer(func(addr uint16, val byte, write, _ bool) {
 			if !isInterestingPort(addr) {
@@ -175,14 +175,16 @@ func dumpState(emu *emulator) {
 		}
 	}
 
-	if pager, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok && pager != nil {
-		fmt.Printf("\ndivMMC: paged=%v mapram=%v automap=%v lastE3=$%02X\n",
-			pager.IsPagedIn(), pager.MAPRAM(), pager.AutomapEnabled(), pager.LastE3())
-		// Handler bytes in bank 0 (= esxDOS ROM copy seeded at FPGA config
-		// time). If these are $00 the seed was wiped → the $3BF5 slide returns.
-		if b0 := pager.RAMBank(0); b0 != nil {
-			fmt.Printf("  bank0[$13B4(=$33B4)]=$%02X [$1CFD(=$3CFD)]=$%02X [$1BF5(=$3BF5)]=$%02X (esxDOS ROM: $D5 $0E $3C)\n",
-				b0[0x13B4], b0[0x1CFD], b0[0x1BF5])
+	if emu.ula != nil {
+		if pager, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok && pager != nil {
+			fmt.Printf("\ndivMMC: paged=%v mapram=%v automap=%v lastE3=$%02X\n",
+				pager.IsPagedIn(), pager.MAPRAM(), pager.AutomapEnabled(), pager.LastE3())
+			// Handler bytes in bank 0 (= esxDOS ROM copy seeded at FPGA config
+			// time). If these are $00 the seed was wiped → the $3BF5 slide returns.
+			if b0 := pager.RAMBank(0); b0 != nil {
+				fmt.Printf("  bank0[$13B4(=$33B4)]=$%02X [$1CFD(=$3CFD)]=$%02X [$1BF5(=$3BF5)]=$%02X (esxDOS ROM: $D5 $0E $3C)\n",
+					b0[0x13B4], b0[0x1CFD], b0[0x1BF5])
+			}
 		}
 	}
 

@@ -179,6 +179,12 @@ func (tp *TapePlayer) LoadTZXBytes(data []byte) error {
 	defer tp.mu.Unlock()
 
 	tp.blocks = nil
+	tp.resetFlow()
+
+	// Jump and call offsets count the blocks in the FILE, several of which
+	// are not stored. fileStart maps a file block to the stored index it
+	// begins at.
+	var fileStart []int
 
 	// Label the outer loop so truncation `break`s actually abort parsing
 	// rather than fall through to the next iteration with a stale offset
@@ -187,6 +193,7 @@ parseLoop:
 	for offset < len(data) {
 		blockID := data[offset]
 		offset++
+		fileStart = append(fileStart, len(tp.blocks))
 
 		switch blockID {
 		case 0x10: // Standard speed data block
@@ -372,7 +379,8 @@ parseLoop:
 			}
 			tp.blocks = append(tp.blocks, tapeBlock{
 				kind:       kindJump,
-				jumpOffset: int16(binary.LittleEndian.Uint16(data[offset : offset+2])),
+				jumpOffset: int(int16(binary.LittleEndian.Uint16(data[offset : offset+2]))),
+				fileIndex:  len(fileStart) - 1,
 			})
 			offset += 2
 
@@ -388,6 +396,40 @@ parseLoop:
 
 		case 0x25: // Loop end
 			tp.blocks = append(tp.blocks, tapeBlock{kind: kindLoopEnd})
+
+		case 0x26: // Call sequence: count, then signed offsets from this block
+			if offset+2 > len(data) {
+				break parseLoop
+			}
+			count := int(binary.LittleEndian.Uint16(data[offset : offset+2]))
+			offset += 2
+			if offset+count*2 > len(data) {
+				break parseLoop
+			}
+			calls := make([]int, count)
+			for i := range calls {
+				calls[i] = int(int16(binary.LittleEndian.Uint16(data[offset+i*2:])))
+			}
+			tp.blocks = append(tp.blocks, tapeBlock{kind: kindCall, calls: calls, fileIndex: len(fileStart) - 1})
+			offset += count * 2
+
+		case 0x27: // Return from sequence
+			tp.blocks = append(tp.blocks, tapeBlock{kind: kindReturn})
+
+		case 0x28: // Select block: a menu, nothing to play
+			if offset+2 > len(data) {
+				break parseLoop
+			}
+			offset += 2 + int(binary.LittleEndian.Uint16(data[offset:offset+2]))
+
+		case 0x34: // Emulation info
+			offset += 8
+
+		case 0x40: // Embedded snapshot: type byte, 3-byte length, data
+			if offset+4 > len(data) {
+				break parseLoop
+			}
+			offset += 4 + (int(data[offset+1]) | int(data[offset+2])<<8 | int(data[offset+3])<<16)
 
 		case 0x2A: // Stop the tape if in 48K mode
 			tp.blocks = append(tp.blocks, tapeBlock{kind: kindStop48K})
@@ -453,6 +495,8 @@ parseLoop:
 		}
 	}
 
+	tp.resolveFlowOffsets(fileStart)
+
 	if len(tp.blocks) == 0 {
 		return fmt.Errorf("no loadable blocks found in TZX file")
 	}
@@ -460,4 +504,32 @@ parseLoop:
 	tp.blockIdx = 0
 	tp.playing = false
 	return nil
+}
+
+// resolveFlowOffsets rewrites jump and call offsets from file blocks to stored
+// blocks. A target outside the file lands outside the list, which ends playback.
+func (tp *TapePlayer) resolveFlowOffsets(fileStart []int) {
+	resolve := func(from, offset int) int {
+		var target int
+		switch to := from + offset; {
+		case to >= 0 && to < len(fileStart):
+			target = fileStart[to]
+		case to >= len(fileStart):
+			target = len(tp.blocks)
+		default:
+			target = -1
+		}
+		return target - fileStart[from]
+	}
+	for i := range tp.blocks {
+		b := &tp.blocks[i]
+		switch b.kind {
+		case kindJump:
+			b.jumpOffset = resolve(b.fileIndex, b.jumpOffset)
+		case kindCall:
+			for j, o := range b.calls {
+				b.calls[j] = resolve(b.fileIndex, o)
+			}
+		}
+	}
 }
