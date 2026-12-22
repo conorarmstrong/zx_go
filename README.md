@@ -36,14 +36,14 @@ checked, and where it falls short. Every figure below is in the repository.
 | What | Evidence |
 | --- | --- |
 | **Z80 correctness** | Passes Frank Cringle's `zexdoc` **and** `zexall` exercisers — the documented *and* undocumented flag behaviour. The binaries are vendored; `go test ./pkg/z80` runs them. |
-| **Next hardware vs. the real FPGA** | A feature-by-feature [conformance matrix](VHDL_CONFORMANCE.md) against the `zxnext.vhd` core, with 32 entries recording what is validated, what is approximated, and why. |
+| **Next hardware vs. the real FPGA** | A feature-by-feature [conformance matrix](VHDL_CONFORMANCE.md) against the `zxnext.vhd` core, with 35 entries recording what is validated, what is approximated, and why. |
 | **Rendering regressions** | 9 vendored programs, booted headless across 15 machine configurations and asserted **pixel-identical** to committed golden frames ([provenance and per-program results](pkg/testharness/testdata/corpus/CORPUS.md)). |
 | **Real software** | A [266-title compatibility manifest](docs/compatibility.md) covering tapes, snapshots, +3 disks and Next `.nex`, with the method and its limits stated per entry. |
 | **Spectrum Next games** | All 12 `.nex` games on a real NextZXOS SD card launch and render through the genuine NEXLOAD loader (`TestNexloadSDGames`, which fails a title that renders nothing rather than only logging it). |
-| **Breadth** | 4,068 test functions across 673 test files. |
+| **Breadth** | 4,167 test functions across 701 test files. |
 
-**Where it falls short**, from that same manifest: 11 titles are known-broken,
-6 remain untested, and most entries are *Boots* — meaning the title's own code
+**Where it falls short**, from that same manifest: 12 titles are known-broken,
+14 remain untested, and most entries are *Boots* — meaning the title's own code
 ran and drew its screen, not that it was played to completion. The Next's
 game compatibility is the youngest part of the project and is labelled as such
 throughout.
@@ -125,8 +125,9 @@ Classic timing is cycle-accurate with memory **and** port contention; the +3/+2A
 | --- | --- | :---: | :---: | --- |
 | Snapshots | `.sna` `.z80` `.szx` | ✓ | ✓ | Full 48K + 128K |
 | Tape | `.tap` `.tzx` | ✓ | ✓ | TZX load plays the data, signal, stream (CSW / generalised) and flow-control blocks; save covers 0x10/0x11/0x14 |
-| Disk (+3) | `.dsk` `.edsk` | ✓ | ✓ | EDSK handles weak sectors, deleted address marks, and copy-protection track layouts whose sector size codes declare more data than a track physically holds |
+| Disk (+3) | `.dsk` | ✓ | ✓ | Standard and extended (EDSK) images. EDSK handles weak sectors, deleted address marks, and copy-protection track layouts whose sector size codes declare more data than a track physically holds |
 | Disk (other) | `.udi` `.mgt` `.img` `.sad` `.d40` `.d80` | ✓ | `.mgt` `.sad` | Full format coverage. A DISCiPLE disk saves as `.mgt` or `.dsk`, a SAM disk as `.mgt` or `.sad` |
+| SAM Coupé program | `.sbt` | ✓ | — | A SAM CODE file, wrapped in a bootable disk |
 | TR-DOS / Beta | `.trd` | ✓ | ✓ | Pentagon / 48K / 128K via WD1793 |
 | Opus Discovery | `.opd` | ✓ | ✓ | 40 x 18 x 256 single-sided, via WD1770. Boots, catalogues, formats and runs games. 48K only |
 | Microdrive | `.mdr` | ✓ | ✓ | Sinclair cartridge format |
@@ -220,18 +221,18 @@ cd zx_go
 go build -o bin/zx_go ./cmd/zx_go
 ./bin/zx_go
 
-# Run the tests (55 packages; the Cringle exercisers dominate, ~2 min of it)
+# Run the tests (58 packages; several minutes, longer with the Next ROMs installed)
 make test
 
 # Everything except the Cringle zexdoc/zexall exercisers — the inner loop
-go test -short ./...
+go test -short -timeout 40m ./...
 ```
 
 ---
 
 ## Using zx_go
 
-Everything classic just works — pick a model from **Machine**, and load software from **File → Open File…**. For a guided tour of every day-to-day task — choosing a machine, loading tapes/snapshots/disks, quick save/load (**F2**/**F4**), peripherals, sound, the keyboard, and troubleshooting — read the **[user manual](docs/manual.md)**.
+Everything classic just works — pick a model from **Machine**, and load software from **File → Open File…**. For a guided tour of every day-to-day task — choosing a machine, loading tapes/snapshots/disks, quick save/load (**F2**/**F4**), saving disks, peripherals, sound, the keyboard, and troubleshooting — read the **[user manual](docs/manual.md)**.
 
 ### Keyboard, joystick & mouse (essentials)
 
@@ -247,7 +248,7 @@ Everything classic just works — pick a model from **Machine**, and load softwa
 | Quick save / load | F2 / F4 |
 | Fast forward (hold) | F9 |
 
-Pick a joystick scheme from **Peripherals → Joystick** (Kempston, Sinclair left/right, Cursor/Protek); enable **Peripherals → Kempston Mouse** for mouse support. Keymaps are editable and persist in `config.json`. The full menu reference and key tables are in the [manual](docs/manual.md).
+Pick a joystick scheme from the **Joystick** items in the **Peripherals** menu (Kempston, Sinclair left/right, Cursor/Protek); enable **Peripherals → Kempston Mouse** for mouse support. Keymaps are editable and persist in `config.json`. The full menu reference and key tables are in the [manual](docs/manual.md).
 
 **Playing a joystick game** (e.g. a Spectrum Next `.nex` such as Sonic): move with the **arrow keys**, fire/jump with **Right‑Alt** or **Right‑Ctrl**. The Next always has a built‑in Kempston joystick, so on the Next the arrow keys drive it out of the box — you don't need to pick a scheme. (A game's own *title menu* may use its own keys; once in‑game, the arrows + Right‑Alt are your controls.)
 
@@ -262,7 +263,7 @@ zx_go ships **three** ways to inspect a running machine, all sharing **one live 
 - **Visual debugger** (`Emulator → Debugger`) — live registers, full Z80 + Z80N disassembly (click a line to toggle a breakpoint), 64 KB hex view, paging diagram, and tabbed tools: Next State, Bank Inspect, Backtrace, M1 history & heatmap, NextReg, conditional/bank-filtered breakpoints, register watchpoints, time-travel, reverse debugging, and — on the Next — live Palette / Sprites / Layer 2 / Tilemap inspectors.
 - **Telnet debugger** — a ZRCP-style line server (`--debugger-port=N`) you drive from `nc` / `telnet` / scripts. Bank-aware breakpoints, watchpoints, tracepoints, heatmaps, time-travel, reverse debugging, provenance.
 
-There are three distinct ways to move into the past and they answer different questions: **reverse debugging** walks the instruction history backwards one instruction at a time but cannot show memory; **snapshot rewind** resumes the whole machine from a checkpoint, but lands on the checkpoint rather than on an instruction; and **replay step-back** reaches any instruction inside the checkpoint ring, memory included, by re-executing forward from a checkpoint. [DEBUGGER.md](DEBUGGER.md#going-backwards) covers all three, and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) records the current limits of rewind — a +D or Opus Discovery controller is still not captured.
+There are three distinct ways to move into the past and they answer different questions: **reverse debugging** walks the instruction history backwards one instruction at a time but cannot show memory; **snapshot rewind** resumes the whole machine from a checkpoint, but lands on the checkpoint rather than on an instruction; and **replay step-back** reaches any instruction inside the checkpoint ring, memory included, by re-executing forward from a checkpoint. [DEBUGGER.md](DEBUGGER.md#going-backwards) covers all three. A rewind restores every disk controller, but not what was written to a disk.
 - **Headless instrumentation** — `--headless` with trace channels, periodic state snapshots, memory-write watchpoints, bank-switch / SD logging, PC triggers, and a loop/stall detector.
 
 A few examples:
@@ -331,6 +332,8 @@ pkg/
   debugger/       Visual debugger backend
   testharness/    Headless scripted emulator (135 integration tests)
   web/            Browser build's machine driver (keys, snapshot and tape bytes)
+  touch/          Touch keyboard and joystick layout for the mobile builds
+  atomicfile/     Saves that leave the old file intact on failure
   machinestate/  screendiff/   Whole-machine state capture; screen-comparison verdicts
   roms/  config/  trace/  zxlog/  version/   ROMs, settings, tracing, logging, version
 docs/             Per-subsystem documentation
