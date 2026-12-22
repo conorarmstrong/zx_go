@@ -3,6 +3,9 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/conorarmstrong/zx_go/pkg/roms"
 )
 
 // Covers cmdContUntil (arm / inspect / clear / bad-expr) plus the
@@ -52,6 +55,48 @@ func TestRunBPAction(t *testing.T) {
 	// log line. list-breakpoints needs only the bpsMap (nil → "no
 	// breakpoints set"), so it dispatches cleanly on the fixture.
 	d.runBPAction(0x4000, "list-breakpoints")
+}
+
+// The frame holds coreMu, and a machine switch takes the command lock before
+// waiting for it. An action run inside the frame waited for that lock in turn.
+func TestBreakpointActionWaitsForTheFrameToEnd(t *testing.T) {
+	emu := silentMobileEmulator(t, roms.Model48K)
+	d := startDebugger(t, emu)
+	emu.rdbg = d
+	d.paused.Store(true)
+	for _, cmd := range []string{"tt-on 100 4", `set-breakpoint 0000 any-bank do "tt-snap hit"`} {
+		if got := d.handleCommand(cmd); !strings.HasPrefix(got, "OK") {
+			t.Fatalf("%s = %q", cmd, got)
+		}
+	}
+	d.paused.Store(false)
+	emu.cpu.PC = 0
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		emu.coreMu.Lock()
+		locked := make(chan struct{})
+		go func() { // the machine switch
+			release := d.holdCommands()
+			close(locked)
+			emu.coreMu.Lock()
+			emu.coreMu.Unlock() //nolint:staticcheck // only the order matters
+			release()
+		}()
+		<-locked
+		emu.cpu.BreakpointCheck(0) // the frame reaches the breakpoint
+		emu.coreMu.Unlock()
+		d.runPendingAction()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the frame and the machine switch are waiting for each other")
+	}
+	if got := d.handleCommand("tt-status"); !strings.Contains(got, "hit") {
+		t.Errorf("the action did not run: %s", got)
+	}
 }
 
 // TestContUntilConcurrentArmAndBreakpointCheckRead races cmdContUntil

@@ -49,6 +49,10 @@ func (e *emulator) adoptCore(fresh *emulator) {
 // adoptCore just fitted. Their hooks sit on one CPU, memory and ULA, so left
 // alone they stay listed and never fire again.
 func (e *emulator) reattachDebugTools() {
+	// First: a debugger watch chains onto a trace, but a trace replaces.
+	for _, plant := range e.coreTraces {
+		plant()
+	}
 	e.rdbg.attachCPU()
 	e.rdbg.rearm()
 	if e.timeTravel != nil {
@@ -58,6 +62,16 @@ func (e *emulator) reattachDebugTools() {
 	for _, rebind := range e.visualDebuggers {
 		rebind()
 	}
+}
+
+// reattachNextTools does the same for the tools that hang off the Next's own
+// hardware, which is built afresh each time the machine becomes a Next. The
+// caller holds coreMu and is holding telnet commands out.
+func (e *emulator) reattachNextTools() {
+	if e.nextRegTrace != nil {
+		e.nextRegTrace()
+	}
+	e.rdbg.rearmNext()
 }
 
 // refitClassicInterfaces brings the classic edge-connector interfaces into

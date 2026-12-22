@@ -18,7 +18,7 @@ import (
 //
 // Wiring is best-effort: subsystems that aren't present (e.g. the
 // NextReg dispatcher on a classic-model emulator) are silently
-// skipped.
+// skipped, and picked up if a machine switch brings them in.
 func installTraceHooks(emu *emulator, f *cliFlags) (trace.Emitter, func()) {
 	if f.traceChannels.Empty() {
 		return trace.NoopEmitter{}, func() {}
@@ -44,22 +44,24 @@ func installTraceHooks(emu *emulator, f *cliFlags) (trace.Emitter, func()) {
 
 	// PC channel: install a CPU pre-fetch hook, filtered by range.
 	if f.traceChannels.PC {
-		cpu := emu.cpu
-		mem := emu.mem
-		// Pre-fetch hook fires on every M1. Filter cheaply.
-		filterStart, filterEnd := f.tracePCStart, f.tracePCEnd
-		filterOn := f.tracePCRange
-		cpu.AddPreFetchHook("trace-pc", func(pc uint16) {
-			if filterOn && (pc < filterStart || pc > filterEnd) {
-				return
-			}
-			port7FFD, port1FFD, _ := mem.GetPortState()
-			bank := int((port7FFD>>4)&1) | int((port1FFD>>1)&2)
-			em.Emit(trace.PCEvent{
-				PC:    pc,
-				Bank:  bank,
-				Insn:  cpu.InstructionCount(),
-				Frame: int(atomic.LoadInt32(&emu.frameCounter)),
+		emu.plantTrace(func() {
+			cpu := emu.cpu
+			mem := emu.mem
+			// Pre-fetch hook fires on every M1. Filter cheaply.
+			filterStart, filterEnd := f.tracePCStart, f.tracePCEnd
+			filterOn := f.tracePCRange
+			cpu.AddPreFetchHook("trace-pc", func(pc uint16) {
+				if filterOn && (pc < filterStart || pc > filterEnd) {
+					return
+				}
+				port7FFD, port1FFD, _ := mem.GetPortState()
+				bank := int((port7FFD>>4)&1) | int((port1FFD>>1)&2)
+				em.Emit(trace.PCEvent{
+					PC:    pc,
+					Bank:  bank,
+					Insn:  cpu.InstructionCount(),
+					Frame: int(atomic.LoadInt32(&emu.frameCounter)),
+				})
 			})
 		})
 	}
@@ -67,33 +69,44 @@ func installTraceHooks(emu *emulator, f *cliFlags) (trace.Emitter, func()) {
 	// NextReg channel: install a tracer on the dispatcher if one
 	// is wired. The dispatcher's tracer fires after every read/
 	// write with the value and direction.
-	if f.traceChannels.NextReg && emu.nextRegs != nil {
-		cpu := emu.cpu
-		emu.nextRegs.SetTracer(func(reg, val byte, write bool) {
-			em.Emit(trace.NextRegEvent{
-				PC:    cpu.PC,
-				Reg:   reg,
-				Value: val,
-				Write: write,
+	if f.traceChannels.NextReg {
+		emu.nextRegTrace = func() {
+			if emu.nextRegs == nil {
+				return
+			}
+			cpu := emu.cpu
+			emu.nextRegs.SetTracer(func(reg, val byte, write bool) {
+				em.Emit(trace.NextRegEvent{
+					PC:    cpu.PC,
+					Reg:   reg,
+					Value: val,
+					Write: write,
+				})
 			})
-		})
+		}
+		emu.nextRegTrace()
 	}
 
 	// Ports channel: install ULA port tracer. ULA WritePort and
 	// ReadPort fire the callback for every access that completes
 	// through the ULA dispatch. Filter to the "interesting" ports
 	// so trace volume stays manageable.
-	if f.traceChannels.Ports && emu.ula != nil {
-		cpu := emu.cpu
-		emu.ula.SetPortTracer(func(addr uint16, val byte, write, _ bool) {
-			if !isInterestingPort(addr) {
+	if f.traceChannels.Ports {
+		emu.plantTrace(func() {
+			if emu.ula == nil {
 				return
 			}
-			em.Emit(trace.PortEvent{
-				PC:    cpu.PC,
-				Port:  addr,
-				Value: val,
-				Write: write,
+			cpu := emu.cpu
+			emu.ula.SetPortTracer(func(addr uint16, val byte, write, _ bool) {
+				if !isInterestingPort(addr) {
+					return
+				}
+				em.Emit(trace.PortEvent{
+					PC:    cpu.PC,
+					Port:  addr,
+					Value: val,
+					Write: write,
+				})
 			})
 		})
 	}
@@ -101,18 +114,77 @@ func installTraceHooks(emu *emulator, f *cliFlags) (trace.Emitter, func()) {
 	// Bank-switch channel: memory layer fires the tracer on every
 	// SetROMBank change and every MMU slot reassignment.
 	if f.traceChannels.BankSwitch {
-		cpu := emu.cpu
-		emu.mem.SetBankTracer(func(slot byte, bank int, source string) {
-			em.Emit(trace.BankSwitchEvent{
-				PC:      cpu.PC,
-				Slot:    slot,
-				NewBank: bank,
-				Source:  source,
+		emu.plantTrace(func() {
+			cpu := emu.cpu
+			emu.mem.SetBankTracer(func(slot byte, bank int, source string) {
+				em.Emit(trace.BankSwitchEvent{
+					PC:      cpu.PC,
+					Slot:    slot,
+					NewBank: bank,
+					Source:  source,
+				})
 			})
 		})
 	}
 
 	return em, closeFn
+}
+
+// plantTrace runs fn to plant a trace on the current core, and again whenever a
+// machine switch replaces that core.
+func (e *emulator) plantTrace(fn func()) {
+	e.coreTraces = append(e.coreTraces, fn)
+	fn()
+}
+
+// installTraceDBHook records every M1 fetch into tdb.
+func installTraceDBHook(emu *emulator, tdb *traceDB) {
+	emu.plantTrace(func() {
+		cpu, mem, u := emu.cpu, emu.mem, emu.ula
+		cpu.AddPreFetchHook("trace-db", func(pc uint16) {
+			p7, p1, _ := mem.GetPortState()
+			dmc := 0
+			if u != nil {
+				// Looked up each time: it comes and goes with the Next.
+				if p, ok := u.NextDivMMC().(*divmmc.Pager); ok && p != nil && p.IsPagedIn() {
+					dmc = 1
+				}
+			}
+			tdb.record(traceDBRow{
+				insn: cpu.InstructionCount(), pc: pc, sp: cpu.SP,
+				bank: int((p7>>4)&1) | int((p1>>1)&2),
+				alt:  int(mem.AltROMReg()), dmc: dmc,
+				frame: int(atomic.LoadInt32(&emu.frameCounter)),
+				af:    uint16(cpu.A)<<8 | uint16(cpu.F),
+				bc:    uint16(cpu.B)<<8 | uint16(cpu.C),
+				de:    uint16(cpu.D)<<8 | uint16(cpu.E),
+				hl:    uint16(cpu.H)<<8 | uint16(cpu.L),
+				ix:    cpu.IX, iy: cpu.IY,
+			})
+		})
+	})
+}
+
+// installBorderTrace logs the first 200 border changes (ZX_GO_BORDER_TRACE).
+func installBorderTrace(emu *emulator) {
+	var n int
+	emu.plantTrace(func() {
+		if emu.ula == nil {
+			return
+		}
+		emu.ula.SetBorderTracer(func(port uint16, val byte, newBorder byte, scanline int) {
+			if n < 200 {
+				slog.Info("border-change",
+					"port_full", fmt.Sprintf("$%04X", port),
+					"port_lo", fmt.Sprintf("$%02X", byte(port)),
+					"val", fmt.Sprintf("$%02X", val),
+					"border", newBorder,
+					"scanline", scanline,
+					"pc", fmt.Sprintf("$%04X", emu.cpu.PC))
+			}
+			n++
+		})
+	})
 }
 
 // isInterestingPort returns true for the I/O ports we care about

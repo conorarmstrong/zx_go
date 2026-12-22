@@ -338,6 +338,12 @@ type emulator struct {
 	// visualDebuggers points each visual debugger window opened at the
 	// current core, for a machine switch that replaces it.
 	visualDebuggers []func()
+
+	// coreTraces plants each command-line trace on the current core, and
+	// nextRegTrace the NextReg one on the current Next. A machine switch
+	// replaces what they are planted on.
+	coreTraces   []func()
+	nextRegTrace func()
 }
 
 // sharedBreakpoints returns the emulator's single shared breakpoint
@@ -703,6 +709,19 @@ func loadPlus3Disk(emu *emulator, w fyne.Window, currentModel roms.SpectrumModel
 		}
 		path := reader.URI().Path()
 		_ = reader.Close()
+		insertPlus3Disk(emu, w, drive, path)
+	}, w)
+	fd.SetFilter(storage.NewExtensionFileFilter([]string{
+		".dsk", ".udi", ".mgt", ".img", ".trd", ".sad", ".d40", ".d80",
+	}))
+	showFileDialog(fd, w)
+}
+
+// insertPlus3Disk puts a disk image in a +3 drive, asking first if the disk
+// there has unsaved changes. Asked once a file is chosen, not before the picker
+// opens: the guest runs on behind it and may write in the meantime.
+func insertPlus3Disk(emu *emulator, w fyne.Window, drive int, path string) {
+	confirmDiscard(w, "Replace Disk", modifiedOnly(emu.peripherals.Plus3DiskModified(drive), "+3 disk "+string(rune('A'+drive))), func() {
 		if err := emu.peripherals.LoadPlus3Disk(drive, path); err != nil {
 			dialog.ShowError(fmt.Errorf("failed to load DSK: %w", err), w)
 			return
@@ -714,11 +733,7 @@ func loadPlus3Disk(emu *emulator, w fyne.Window, currentModel roms.SpectrumModel
 		slog.Info("disk inserted", "interface", "+3", "drive", driveName, "path", path)
 		dialog.ShowInformation("Disk Loaded",
 			"Inserted "+filepath.Base(path)+" into drive "+driveName+".", w)
-	}, w)
-	fd.SetFilter(storage.NewExtensionFileFilter([]string{
-		".dsk", ".udi", ".mgt", ".img", ".trd", ".sad", ".d40", ".d80",
-	}))
-	showFileDialog(fd, w)
+	})
 }
 
 // loadTRDDisk shows a .TRD file picker and mounts the chosen image in the given
@@ -788,6 +803,15 @@ func loadOPDDisk(emu *emulator, w fyne.Window, drive int) {
 		}
 		path := reader.URI().Path()
 		_ = reader.Close()
+		insertOPDDisk(emu, w, drive, path)
+	}, w)
+	fd.SetFilter(storage.NewExtensionFileFilter([]string{".opd"}))
+	showFileDialog(fd, w)
+}
+
+// insertOPDDisk is insertPlus3Disk for an Opus drive.
+func insertOPDDisk(emu *emulator, w fyne.Window, drive int, path string) {
+	confirmDiscard(w, "Replace Opus Disk", modifiedOnly(emu.opusDiskModified(drive), fmt.Sprintf("Opus disk %d", drive+1)), func() {
 		var mountErr error
 		var rebooted bool
 		_ = emu.withEmulationPaused(func() error {
@@ -806,9 +830,7 @@ func loadOPDDisk(emu *emulator, w fyne.Window, drive int) {
 		}
 		msg += "From BASIC: RUN to start the disk, or CAT 1 to list it."
 		dialog.ShowInformation("Opus Disk Loaded", msg, w)
-	}, w)
-	fd.SetFilter(storage.NewExtensionFileFilter([]string{".opd"}))
-	showFileDialog(fd, w)
+	})
 }
 
 // saveOPDDisk writes the disk in the given Opus drive back out to a file.
@@ -2345,6 +2367,17 @@ func (e *emulator) stopRZXRecording() error {
 	return nil
 }
 
+// insertMicrodrive is insertPlus3Disk for a Microdrive slot.
+func insertMicrodrive(emu *emulator, w fyne.Window, slot int, path string) {
+	confirmDiscard(w, "Replace Cartridge", modifiedOnly(emu.peripherals.MicrodriveModified(slot), fmt.Sprintf("Microdrive cartridge %d", slot+1)), func() {
+		if err := emu.peripherals.LoadMicrodrive(slot, path); err != nil {
+			dialog.ShowError(fmt.Errorf("load microdrive: %w", err), w)
+			return
+		}
+		dialog.ShowInformation("Microdrive", fmt.Sprintf("Cartridge loaded into Drive %d:\n%s", slot+1, filepath.Base(path)), w)
+	})
+}
+
 // makeMicrodriveMenu builds an 8-drive Microdrive submenu. Each child
 // is itself a submenu with Insert / Save / Eject / Write Protect.
 // All four actions delegate to peripherals.PeripheralManager helpers
@@ -2356,7 +2389,7 @@ func makeMicrodriveMenu(emu *emulator, w fyne.Window) *fyne.MenuItem {
 	driveItems := make([]*fyne.MenuItem, slotCount)
 	for i := 0; i < slotCount; i++ {
 		slot := i // capture
-		openCartridge := func() {
+		insert := fyne.NewMenuItem("Insert Cartridge...", func() {
 			fd := dialog.NewFileOpen(func(reader fyne.URIReadCloser, err error) {
 				if err != nil {
 					dialog.ShowError(err, w)
@@ -2367,17 +2400,10 @@ func makeMicrodriveMenu(emu *emulator, w fyne.Window) *fyne.MenuItem {
 				}
 				path := reader.URI().Path()
 				_ = reader.Close()
-				if err := emu.peripherals.LoadMicrodrive(slot, path); err != nil {
-					dialog.ShowError(fmt.Errorf("load microdrive: %w", err), w)
-					return
-				}
-				dialog.ShowInformation("Microdrive", fmt.Sprintf("Cartridge loaded into Drive %d:\n%s", slot+1, filepath.Base(path)), w)
+				insertMicrodrive(emu, w, slot, path)
 			}, w)
 			fd.SetFilter(storage.NewExtensionFileFilter([]string{".mdr"}))
 			showFileDialog(fd, w)
-		}
-		insert := fyne.NewMenuItem("Insert Cartridge...", func() {
-			confirmDiscard(w, "Replace Cartridge", modifiedOnly(emu.peripherals.MicrodriveModified(slot), fmt.Sprintf("Microdrive cartridge %d", slot+1)), openCartridge)
 		})
 		save := fyne.NewMenuItem("Save Cartridge...", func() {
 			if !emu.peripherals.MicrodriveCartridgeInserted(slot) {
@@ -3086,31 +3112,7 @@ func main() {
 	// healthy headless boot.
 	if flags.traceDB != "" {
 		if tdb := newTraceDB(flags.traceDBKeep); tdb != nil {
-			cpu := emu.cpu
-			var dmcPager *divmmc.Pager
-			if emu.ula != nil {
-				if p, ok := emu.ula.NextDivMMC().(*divmmc.Pager); ok {
-					dmcPager = p
-				}
-			}
-			emu.cpu.AddPreFetchHook("trace-db", func(pc uint16) {
-				p7, p1, _ := emu.mem.GetPortState()
-				bank := int((p7>>4)&1) | int((p1>>1)&2)
-				alt := int(emu.mem.AltROMReg())
-				dmc := 0
-				if dmcPager != nil && dmcPager.IsPagedIn() {
-					dmc = 1
-				}
-				tdb.record(traceDBRow{
-					insn: cpu.InstructionCount(), pc: pc, sp: cpu.SP, bank: bank,
-					alt: alt, dmc: dmc, frame: int(atomic.LoadInt32(&emu.frameCounter)),
-					af: uint16(cpu.A)<<8 | uint16(cpu.F),
-					bc: uint16(cpu.B)<<8 | uint16(cpu.C),
-					de: uint16(cpu.D)<<8 | uint16(cpu.E),
-					hl: uint16(cpu.H)<<8 | uint16(cpu.L),
-					ix: cpu.IX, iy: cpu.IY,
-				})
-			})
+			installTraceDBHook(emu, tdb)
 			defer func() {
 				if n, err := tdb.flushSQLite(flags.traceDB); err == nil {
 					slog.Info("trace-db flushed", "path", flags.traceDB, "rows", n)
@@ -3133,20 +3135,8 @@ func main() {
 	if emu.joystickType == JoystickKempston && emu.ula != nil {
 		emu.ula.KempstonEnabled = true
 	}
-	if os.Getenv("ZX_GO_BORDER_TRACE") != "" && emu.ula != nil {
-		var n int
-		emu.ula.SetBorderTracer(func(port uint16, val byte, newBorder byte, scanline int) {
-			if n < 200 {
-				slog.Info("border-change",
-					"port_full", fmt.Sprintf("$%04X", port),
-					"port_lo", fmt.Sprintf("$%02X", byte(port)),
-					"val", fmt.Sprintf("$%02X", val),
-					"border", newBorder,
-					"scanline", scanline,
-					"pc", fmt.Sprintf("$%04X", emu.cpu.PC))
-			}
-			n++
-		})
+	if os.Getenv("ZX_GO_BORDER_TRACE") != "" {
+		installBorderTrace(emu)
 	}
 
 	// saveConfig persists the current settings. Called from menu
@@ -3299,6 +3289,7 @@ func main() {
 		// hold it against the emulation goroutine. Deferred to cover the
 		// error-path returns below. Taken AFTER the rebuildEmulatorCore
 		// delegation above, which locks for itself.
+		defer emu.rdbg.holdCommands()()
 		emu.coreMu.Lock()
 		defer emu.coreMu.Unlock()
 
@@ -3322,6 +3313,7 @@ func main() {
 				if rerr := wireNextSubsystems(emu); rerr != nil {
 					slog.Error("failed to re-wire Next subsystems after switch failure", "err", rerr)
 				}
+				emu.reattachNextTools()
 			}
 			if !wasPaused {
 				emu.togglePause()
@@ -3351,6 +3343,7 @@ func main() {
 				}
 				return
 			}
+			emu.reattachNextTools()
 		}
 
 		// Interface 2 cartridges are 48K-only. If the user switches
@@ -3935,20 +3928,16 @@ func main() {
 				ejectMediaItem(emu, w, mediaDisciple, 0),
 				ejectMediaItem(emu, w, mediaDisciple, 1),
 				fyne.NewMenuItem("Load Disk A...", func() {
-					confirmDiscard(w, "Replace Disk", modifiedOnly(emu.peripherals.Plus3DiskModified(0), "+3 disk A"),
-						func() { loadPlus3Disk(emu, w, currentModel, 0) })
+					loadPlus3Disk(emu, w, currentModel, 0)
 				}),
 				fyne.NewMenuItem("Load Disk B...", func() {
-					confirmDiscard(w, "Replace Disk", modifiedOnly(emu.peripherals.Plus3DiskModified(1), "+3 disk B"),
-						func() { loadPlus3Disk(emu, w, currentModel, 1) })
+					loadPlus3Disk(emu, w, currentModel, 1)
 				}),
 				fyne.NewMenuItem("Load Opus Disk 1 (.OPD)...", func() {
-					confirmDiscard(w, "Replace Opus Disk", modifiedOnly(emu.opusDiskModified(0), "Opus disk 1"),
-						func() { loadOPDDisk(emu, w, 0) })
+					loadOPDDisk(emu, w, 0)
 				}),
 				fyne.NewMenuItem("Load Opus Disk 2 (.OPD)...", func() {
-					confirmDiscard(w, "Replace Opus Disk", modifiedOnly(emu.opusDiskModified(1), "Opus disk 2"),
-						func() { loadOPDDisk(emu, w, 1) })
+					loadOPDDisk(emu, w, 1)
 				}),
 				fyne.NewMenuItem("Save Opus Disk 1 As...", func() {
 					saveOPDDisk(emu, w, 0)

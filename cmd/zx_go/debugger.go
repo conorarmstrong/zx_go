@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/conorarmstrong/zx_go/pkg/debugger"
+	"github.com/conorarmstrong/zx_go/pkg/next/divmmc"
 	"github.com/conorarmstrong/zx_go/pkg/next/nextregs"
 	"github.com/conorarmstrong/zx_go/pkg/z80"
 )
@@ -331,6 +332,10 @@ type remoteDebugger struct {
 	// PC. Replaces any prior pager.SetWriteLogger callback.
 	divMMCTrace divMMCTraceState
 
+	// pendingAction is the `do "..."` list of the breakpoint that just
+	// stopped the machine, for WaitIfPaused to run.
+	pendingAction atomic.Pointer[bpAction]
+
 	// bpFirstEntry is the one-shot range-trap. Non-nil means
 	// BreakpointCheck halts the CPU on the first M1 fetch whose PC
 	// matches and auto-clears. Set via `bp-first-entry`. The atomic
@@ -566,12 +571,12 @@ func (d *remoteDebugger) attachCPU() {
 			"cond", entry.Cond.String())
 		d.snapshotOnBPHit(pc, "breakpoint")
 		// BP-action chain. When `do "cmd1; cmd2"` was given at
-		// BP creation, run each command through HandleCommand and
+		// BP creation, WaitIfPaused runs each command through HandleCommand and
 		// emit the response via slog.Info so the operator sees it
 		// without having to issue a follow-up read. Empty actions
 		// short-circuit cheaply.
 		if entry.Action != "" {
-			d.runBPAction(pc, entry.Action)
+			d.pendingAction.Store(&bpAction{pc, entry.Action})
 		}
 		return true
 	}
@@ -624,6 +629,31 @@ func (d *remoteDebugger) rearm() {
 	}
 }
 
+// rearmNext is rearm for the tracers on the Next's register dispatcher and
+// divMMC, after the machine has become a Next again.
+func (d *remoteDebugger) rearmNext() {
+	if d == nil || d.emu.nextRegs == nil {
+		return
+	}
+	if len(d.nrTraces.list()) > 0 {
+		d.ensureNRTraceHook()
+	}
+	if len(d.nrWatches.list()) > 0 {
+		d.ensureNRWatchHook()
+	}
+	if d.nrDeltas.set.isAll() || len(d.nrDeltas.set.list()) > 0 {
+		// The last values seen belong to the old registers.
+		d.nrDeltas.set.mu.Lock()
+		d.nrDeltas.prevSeen = [256]bool{}
+		d.nrDeltas.set.mu.Unlock()
+		d.ensureNRDeltasHook()
+	}
+	d.divMMCTrace.installed = false
+	if pager, ok := d.emu.ula.NextDivMMC().(*divmmc.Pager); ok && pager != nil && d.divMMCTrace.spec.Load() != nil {
+		d.ensureDivMMCTraceHook(pager)
+	}
+}
+
 func (d *remoteDebugger) acceptLoop() {
 	for {
 		c, err := d.listener.Accept()
@@ -657,6 +687,7 @@ func (d *remoteDebugger) WaitIfPaused() {
 	}
 	// We're entering paused state. Signal anyone waiting.
 	d.signalPauseAck()
+	d.runPendingAction()
 	for d.paused.Load() {
 		// The frame loop is held here, so the title bar is kept current here.
 		if d.emu != nil {

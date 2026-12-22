@@ -103,36 +103,41 @@ func (d *remoteDebugger) cmdTraceDivMMCRAM(args []string) string {
 	}
 	d.divMMCTrace.spec.Store(&spec)
 	d.divMMCTrace.count.Store(0)
-	// Install (or refresh) the writeLogger. The closure reads the
-	// atomic pointer each fire so filter updates take effect
-	// immediately without re-installing.
-	if !d.divMMCTrace.installed {
-		pager.SetWriteLogger(func(bank int, addr uint16, val byte) {
-			specP := d.divMMCTrace.spec.Load()
-			if specP == nil {
-				return
-			}
-			s := *specP
-			if s.bank >= 0 && s.bank != bank {
-				return
-			}
-			off := addr & 0x1FFF
-			if off < s.loOff || off > s.hiOff {
-				return
-			}
-			d.divMMCTrace.count.Add(1)
-			c := d.emu.cpu
-			slog.Info("divmmc-ram-trace",
-				"bank", bank,
-				"addr", fmt.Sprintf("$%04X", addr),
-				"val", fmt.Sprintf("$%02X", val),
-				"pc", fmt.Sprintf("$%04X", c.PC),
-				"insns", c.InstructionCount())
-		})
-		d.divMMCTrace.installed = true
-	}
+	d.ensureDivMMCTraceHook(pager)
 	return fmt.Sprintf("OK trace-divmmc-ram bank=%s offsets=$%04X-$%04X",
 		fmtBank(spec.bank), spec.loOff, spec.hiOff)
+}
+
+// ensureDivMMCTraceHook installs the writeLogger once per pager. The closure
+// reads the atomic pointer each fire, so filter updates take effect
+// immediately without re-installing.
+func (d *remoteDebugger) ensureDivMMCTraceHook(pager *divmmc.Pager) {
+	if d.divMMCTrace.installed {
+		return
+	}
+	pager.SetWriteLogger(func(bank int, addr uint16, val byte) {
+		specP := d.divMMCTrace.spec.Load()
+		if specP == nil {
+			return
+		}
+		s := *specP
+		if s.bank >= 0 && s.bank != bank {
+			return
+		}
+		off := addr & 0x1FFF
+		if off < s.loOff || off > s.hiOff {
+			return
+		}
+		d.divMMCTrace.count.Add(1)
+		c := d.emu.cpu
+		slog.Info("divmmc-ram-trace",
+			"bank", bank,
+			"addr", fmt.Sprintf("$%04X", addr),
+			"val", fmt.Sprintf("$%02X", val),
+			"pc", fmt.Sprintf("$%04X", c.PC),
+			"insns", c.InstructionCount())
+	})
+	d.divMMCTrace.installed = true
 }
 
 func fmtBank(b int) string {

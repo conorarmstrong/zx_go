@@ -11,10 +11,10 @@ import (
 // interactively-typed command, with the response emitted as one
 // slog.Info("bp-action") event per command.
 //
-// Called from the BP-hit path in BreakpointCheck immediately after
-// the pause flag is set. Commands run AGAINST a paused CPU (the pause
-// happened on the same M1 fetch as the action) so register-reading
-// commands like `regs` see the post-hit state.
+// Called from WaitIfPaused once the frame the breakpoint stopped has ended.
+// Commands run AGAINST a paused CPU (the pause happened on the same M1 fetch
+// as the action) so register-reading commands like `regs` see the post-hit
+// state.
 //
 // Recursion guard: actions cannot themselves create new BPs whose
 // actions would fire on the same hit — the BP-hit path returns true
@@ -26,14 +26,32 @@ func (d *remoteDebugger) runBPAction(pc uint16, action string) {
 		if cmd == "" {
 			continue
 		}
-		// Reuse the telnet dispatch path. handleCommand acquires
-		// d.mu internally; the BP-hit path runs from the CPU goroutine
-		// which doesn't hold d.mu, so this is safe.
+		// Reuse the telnet dispatch path. handleCommand acquires d.mu,
+		// then coreMu for some commands, so the caller must hold neither.
 		resp := d.handleCommand(cmd)
 		slog.Info("bp-action",
 			"pc", "$"+formatHex16(pc),
 			"cmd", cmd,
 			"resp", oneLine(resp))
+	}
+}
+
+// bpAction is a breakpoint's command list, waiting to be run.
+type bpAction struct {
+	pc       uint16
+	commands string
+}
+
+// runPendingAction runs the command list of the breakpoint that just stopped
+// the machine. Not from BreakpointCheck, which is inside a frame: the frame
+// holds coreMu, and a machine switch or a telnet command holding d.mu may be
+// waiting for that, so each would wait for the other for ever.
+func (d *remoteDebugger) runPendingAction() {
+	if d == nil {
+		return
+	}
+	if a := d.pendingAction.Swap(nil); a != nil {
+		d.runBPAction(a.pc, a.commands)
 	}
 }
 

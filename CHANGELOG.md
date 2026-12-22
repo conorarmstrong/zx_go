@@ -4,6 +4,24 @@ All notable changes to this project are documented here. Format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project targets [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.16.1]
+
+**Late disk changes are asked about, breakpoint actions no longer freeze the emulator, and traces follow a machine switch.**
+
+### Fixed
+
+- **Loading a +3, Opus or Microdrive image asks about unsaved changes after the
+  file is chosen.** It asked before the file picker opened, so anything the
+  guest wrote while the picker was up was lost without a prompt.
+- `--trace`, `--trace-db` and the border trace went quiet after a switch to or
+  from the SAM, ZX80 or ZX81, or if the emulator was started on one of them.
+- Leaving the Next and coming back silenced `--trace nextreg`, `nr-trace`,
+  `watch-nextreg`, `trace-nextreg-deltas` and `trace-divmmc-ram`. Running
+  `trace-divmmc-ram` again did not bring it back.
+- A breakpoint with a `do "..."` action could freeze the emulator if it was hit
+  during a machine switch or a time-travel command. Actions such as
+  `do "tt-snap"` froze it every time.
+
 ## [v1.16.0]
 
 **TR-DOS, DISCiPLE and SAM disks can be saved, and a failed save from a menu no longer destroys the old file.**

@@ -986,6 +986,7 @@ func runHeadless(f *cliFlags) {
 				snap.Tick()
 			}
 		}
+		rdbg.runPendingAction() // a breakpoint hit in the last frame
 		slog.Info("headless run complete", "frames", f.frames,
 			"pc", emu.cpu.PC, "insns", emu.cpu.InstructionCount(),
 			"int_fires", z80.IntFireCount)

@@ -40,7 +40,7 @@ checked, and where it falls short. Every figure below is in the repository.
 | **Rendering regressions** | 9 vendored programs, booted headless across 15 machine configurations and asserted **pixel-identical** to committed golden frames ([provenance and per-program results](pkg/testharness/testdata/corpus/CORPUS.md)). |
 | **Real software** | A [266-title compatibility manifest](docs/compatibility.md) covering tapes, snapshots, +3 disks and Next `.nex`, with the method and its limits stated per entry. |
 | **Spectrum Next games** | All 12 `.nex` games on a real NextZXOS SD card launch and render through the genuine NEXLOAD loader (`TestNexloadSDGames`, which fails a title that renders nothing rather than only logging it). |
-| **Breadth** | 4,167 test functions across 701 test files. |
+| **Breadth** | 4,171 test functions across 703 test files. |
 
 **Where it falls short**, from that same manifest: 12 titles are known-broken,
 14 remain untested, and most entries are *Boots* — meaning the title's own code
